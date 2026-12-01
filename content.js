@@ -259,7 +259,7 @@
     arrows.className = 'jl-history';
     arrows.append(back, forward);
     const refresh = () => {
-      forward.disabled = location.pathname.startsWith('/Resources') && window.navigation?.canGoForward === false;
+      forward.disabled = window.navigation?.canGoForward === false;   // nothing ahead (browsers without this API keep it on)
     };
     window.navigation?.addEventListener('currententrychange', refresh);
     // A page prepared ahead of time (see the speculation rules) is made before you go to it, when it has no history yet;
