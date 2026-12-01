@@ -258,6 +258,10 @@
       forward.disabled = location.pathname.startsWith('/Resources') && window.navigation?.canGoForward === false;
     };
     window.navigation?.addEventListener('currententrychange', refresh);
+    // A page prepared ahead of time (see the speculation rules) is made before you go to it, when it has no history yet;
+    // the buttons look again once it's shown.
+    document.addEventListener('prerenderingchange', refresh);
+    addEventListener('pageshow', refresh);
     refresh();
     return arrows;
   }
