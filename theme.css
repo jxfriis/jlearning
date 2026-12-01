@@ -674,10 +674,10 @@ html[data-jl] {
 
   /* the day: hours in a column of their own, a thin line beside each, the lessons on top */
   & .jl-today-grid { position: relative; margin: 4px 0 6px; }
-  & .jl-today-hour { position: absolute; left: 44px; right: 0; height: 0; border-top: 1px solid var(--jl-divider); }
+  & .jl-today-hour { position: absolute; left: 42px; right: 0; height: 0; border-top: 1px solid var(--jl-divider); }
   & .jl-today-hour span {
-    position: absolute; left: -44px; top: -8px; width: 38px; color: var(--jl-muted); font-size: 11px; line-height: 16px;
-    font-variant-numeric: tabular-nums; text-align: right;
+    position: absolute; left: -42px; top: -8px; color: var(--jl-muted); font-size: 11px; line-height: 16px;
+    font-variant-numeric: tabular-nums;
   }
   & .jl-today-event {
     position: absolute; z-index: 2; box-sizing: border-box; display: flex; flex-direction: column; gap: 2px; overflow: hidden; padding: 8px 11px;
@@ -715,10 +715,11 @@ html[data-jl] {
   & .jl-today-event.jl-now .jl-today-room { color: #fff; background: rgb(0 0 0 / .14); box-shadow: none; }
   & .jl-today-event.jl-now .jl-today-kind { color: #fff; background: rgb(0 0 0 / .14); }
   /* the time now: a line across the lessons, its time in the hours' column, exactly where that hour's label would be */
-  & .jl-today-line { position: absolute; left: 38px; right: 0; z-index: 5; height: 0; border-top: 2px solid var(--jl-accent); box-shadow: 0 -1px 0 rgb(255 255 255 / .75), 0 1px 0 rgb(255 255 255 / .75);   /* shows on the orange lesson too */ pointer-events: none; transition: top 1s var(--jl-settle, ease-out); }
+  & .jl-today-line { position: absolute; left: 0; right: 0; z-index: 5; height: 0; border-top: 2px solid var(--jl-accent); box-shadow: 0 -1px 0 rgb(255 255 255 / .75), 0 1px 0 rgb(255 255 255 / .75);   /* shows on the orange lesson too */ pointer-events: none; transition: top 1s var(--jl-settle, ease-out); }
   & .jl-today-line[hidden] { display: none; }
   & .jl-today-line span {
-    position: absolute; left: -38px; top: -10px; width: 38px; height: 18px; box-sizing: border-box; padding: 0; text-align: center; font-size: 11px; line-height: 18px; font-weight: 700; font-variant-numeric: tabular-nums;
+    position: absolute; left: -3px; top: -10px; height: 18px; box-sizing: border-box; padding: 0 3px;   /* its digits on top of the hour labels' */
+    font-size: 11px; line-height: 18px; font-weight: 600; font-variant-numeric: tabular-nums;
     color: #fff; border-radius: 6px; background: var(--jl-accent);
   }
 

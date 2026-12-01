@@ -6,7 +6,7 @@
   const root = document.documentElement;
   const KEEP_MS = 20 * 60000;   // TimeEdit itself says its calendar changes at most every 20 minutes
   const HOUR = 64;               // pixels per hour on the timeline
-  const GUTTER = 44;             // the hours' column
+  const GUTTER = 52;             // the hours' column
   let settings = { scheduleOn: false, scheduleUrl: '' };
   let events = null, shownDay = startOfDay(new Date()), widget = null, panel = null, ticker = null;
 
