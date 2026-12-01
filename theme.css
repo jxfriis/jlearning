@@ -564,6 +564,148 @@ html[data-jl] {
   & .prom-breadcrumbs__link-with-icon { padding-left: 32px !important; background-position: 11px center !important; }
   & .prom-breadcrumbs__link-with-icon::before { display: none; }
 
+  /* ---------- Nyligt tilføjet: a fold-out list of the room's newest files ---------- */
+  & .jl-recent {
+    margin: 0 0 14px; color: var(--jl-text);
+    border: 1px solid transparent; border-bottom-width: 3px; border-radius: 14px;
+    background: var(--jl-raised-fill) padding-box, var(--jl-raised-edge) border-box;
+    box-shadow: var(--jl-soft-shadow);
+  }
+  & .jl-recent summary {
+    display: flex; align-items: center; gap: 10px; min-height: 46px; padding: 0 16px; list-style: none; cursor: pointer; border-radius: 13px;
+    transition: background-color 120ms;
+  }
+  & .jl-recent summary::-webkit-details-marker { display: none; }
+  & .jl-recent summary:hover { background-color: var(--jl-hover); }
+  & .jl-recent summary:focus-visible { outline: 2px solid var(--jl-accent); outline-offset: 2px; }
+  & .jl-recent summary::before {
+    content: ""; flex: none; width: 18px; height: 18px; background-color: var(--jl-accent);
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 2a8 8 0 1 1 0 16 8 8 0 0 1 0-16zm-1 3v6l5 3 1-1.7-4-2.4V7z'/%3E%3C/svg%3E") center / contain no-repeat;
+  }
+  & .jl-recent summary::after {
+    content: ""; flex: none; width: 10px; height: 10px; margin-left: auto; border: solid var(--jl-muted); border-width: 0 2px 2px 0;
+    rotate: 45deg; translate: 0 -3px; transition: rotate 450ms var(--jl-spring), translate 450ms var(--jl-spring);
+  }
+  & .jl-recent[open] summary::after { rotate: 225deg; translate: 0 3px; }
+  & .jl-recent-title { font-weight: 650; font-size: 15px; }
+  & .jl-recent-note { color: var(--jl-muted); font-size: 13px; }
+  & .jl-recent-body { padding: 0 8px 8px; animation: jl-enter 420ms var(--jl-spring); }
+  & .jl-recent-status { margin: 0; padding: 4px 10px 8px; color: var(--jl-muted); font-size: 13px; }
+  & .jl-recent-status:empty { display: none; }
+  & .jl-recent.jl-recent-loading .jl-recent-status::after {
+    content: ""; display: inline-block; width: 12px; height: 12px; margin-left: 8px; vertical-align: -2px;
+    border: 2px solid var(--jl-track, var(--jl-line)); border-top-color: var(--jl-accent); border-radius: 50%; animation: jl-recent-spin 800ms linear infinite;
+  }
+  & .jl-recent ol { display: flex; flex-direction: column; gap: 2px; max-height: 420px; margin: 0; padding: 0; overflow: auto; list-style: none; }
+  & .jl-recent ol a {
+    display: flex; align-items: center; gap: 12px; padding: 8px 10px; color: var(--jl-text) !important; text-decoration: none !important; border-radius: 10px;
+    transition: background-color 120ms, translate 400ms var(--jl-spring);
+  }
+  & .jl-recent ol a:hover { background-color: var(--jl-hover); translate: 3px 0; }
+  & .jl-recent ol a:focus-visible { outline: 2px solid var(--jl-accent); outline-offset: -2px; }
+  & .jl-recent-kind {
+    display: grid; place-items: center; flex: none; width: 38px; height: 30px; font-size: 10px; font-weight: 700; letter-spacing: .02em; text-transform: uppercase;
+    color: var(--jl-muted); border-radius: 8px; background: var(--jl-inset-fill); box-shadow: inset 0 0 0 1px var(--jl-line);
+  }
+  & .jl-recent-kind[data-kind="pdf"] { color: #E5484D; }
+  & .jl-recent-kind:is([data-kind="doc"], [data-kind="docx"]) { color: #3E8BFF; }
+  & .jl-recent-kind:is([data-kind="xls"], [data-kind="xlsx"], [data-kind="csv"]) { color: #2FB36B; }
+  & .jl-recent-kind:is([data-kind="ppt"], [data-kind="pptx"]) { color: #F2703A; }
+  & .jl-recent-kind:is([data-kind="zip"], [data-kind="rar"]) { color: #C9A227; }
+  & .jl-recent-kind:is([data-kind="mp4"], [data-kind="mov"], [data-kind="png"], [data-kind="jpg"], [data-kind="jpeg"]) { color: #A881BB; }
+  & .jl-recent-text { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+  & .jl-recent-text b { overflow: hidden; font-weight: 600; font-size: 14px; white-space: nowrap; text-overflow: ellipsis; }
+  & .jl-recent-text small { overflow: hidden; color: var(--jl-muted); font-size: 12px; white-space: nowrap; text-overflow: ellipsis; }
+  & .jl-recent time { flex: none; color: var(--jl-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+  & .jl-recent-more {
+    display: block; margin: 6px auto 2px; padding: 6px 14px; font: inherit; font-size: 13px; font-weight: 600; color: var(--jl-accent-text, var(--jl-accent));
+    border: 0; border-radius: 9px; background: none; cursor: pointer;
+  }
+  & .jl-recent-more:hover { background-color: var(--jl-hover); }
+  & .jl-recent-more[hidden] { display: none; }
+
+  /* ---------- download buttons on files ---------- */
+  & .jl-download-frame { position: fixed; width: 1px; height: 1px; left: -10px; top: -10px; border: 0; opacity: 0; pointer-events: none; }
+  & .jl-actions { display: flex !important; align-items: center; gap: 4px; }
+  & .jl-download {
+    position: relative; z-index: 1; flex: none; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 10px; background: none; cursor: pointer;
+    transition: scale 550ms var(--jl-spring), background-color 120ms;
+  }
+  & .jl-download::before {
+    content: ""; position: absolute; inset: 0; background-color: var(--jl-muted);
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M11 3h2v9.2l3.3-3.3 1.4 1.4L12 16l-5.7-5.7 1.4-1.4 3.3 3.3zM5 18h14v2H5z'/%3E%3C/svg%3E") center / 20px no-repeat;
+    transition: background-color 120ms;
+  }
+  & .jl-download:hover { background-color: var(--jl-hover); scale: 1.1; }
+  & .jl-download:hover::before { background-color: var(--jl-accent); }
+  & .jl-download:active { scale: .88; transition: scale 90ms var(--jl-quick); }
+  & .jl-download:focus-visible { outline: 2px solid var(--jl-accent); outline-offset: -2px; }
+  & .jl-download.jl-busy::before { mask: none; inset: 9px; border-radius: 50%; background: none; border: 2px solid var(--jl-line); border-top-color: var(--jl-accent); animation: jl-recent-spin 800ms linear infinite; }
+  & .jl-download.jl-progress::before {
+    inset: 7px; border-radius: 50%; transition: none;
+    background: conic-gradient(var(--jl-accent) calc(var(--jl-share, 0) * 1turn), var(--jl-line) 0);
+    mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2.5px));
+  }
+  & .jl-download.jl-progress::after {
+    content: ""; position: absolute; inset: 0; background-color: var(--jl-accent);
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M11 3h2v9.2l3.3-3.3 1.4 1.4L12 16l-5.7-5.7 1.4-1.4 3.3 3.3zM5 18h14v2H5z'/%3E%3C/svg%3E") center / 11px no-repeat;
+  }
+  & .jl-download.jl-done::before {
+    background-color: var(--jl-ok); animation: jl-check 550ms var(--jl-spring);
+    mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M9.5 16.2 5.3 12l-1.4 1.4 5.6 5.6L20.1 8.4 18.7 7z'/%3E%3C/svg%3E");
+  }
+  & .jl-download.jl-failed { animation: jl-shake 400ms; }
+  /* how far a zip has come */
+  & .jl-toast {
+    position: fixed; right: 20px; bottom: 20px; z-index: 10000; display: flex; align-items: center; gap: 10px; max-width: min(420px, calc(100vw - 40px));
+    padding: 12px 16px; font-size: 14px; font-weight: 600; color: var(--jl-text);
+    border: 1px solid transparent; border-bottom-width: 3px; border-radius: 14px;
+    background: var(--jl-raised-fill) padding-box, var(--jl-raised-edge) border-box; box-shadow: var(--jl-panel-shadow);
+    animation: jl-toast-in 550ms var(--jl-spring);
+  }
+  & .jl-toast::before { content: ""; flex: none; width: 16px; height: 16px; border-radius: 50%; }
+  & .jl-toast { overflow: hidden; }
+  & .jl-toast > i { position: absolute; left: 0; bottom: 0; height: 3px; width: calc(var(--jl-share, 0) * 100%); background: var(--jl-accent); transition: width 300ms var(--jl-settle, ease-out); }
+  & .jl-toast:not(.jl-measured) > i, & .jl-toast:not([data-state="busy"]) > i { display: none; }
+  & .jl-toast[data-state="busy"]::before { border: 2px solid var(--jl-line); border-top-color: var(--jl-accent); animation: jl-recent-spin 800ms linear infinite; box-sizing: border-box; }
+  & .jl-toast[data-state="done"]::before { background: var(--jl-ok); }
+  & .jl-toast[data-state="failed"]::before { background: #E5484D; }
+
+  /* picking several files and folders */
+  & .jl-pick-cell { position: relative; }
+  & .jl-pick-cell:has(.jl-picking) .prom-table__header-cell--text { visibility: hidden; }   /* the buttons take the place of "Handlinger" while picking */
+  & .jl-pick-bar { position: absolute; right: 0; top: 50%; translate: 0 -50%; display: flex; align-items: center; gap: 6px; }
+  & .jl-pick-bar button {
+    height: 32px; padding: 0 12px; font: inherit; font-size: 13px; font-weight: 600; white-space: nowrap; cursor: pointer; color: var(--jl-text);
+    border: 1px solid transparent; border-bottom-width: 3px; border-radius: 10px;
+    background: var(--jl-raised-fill) padding-box, var(--jl-raised-edge) border-box;
+    transition: scale 550ms var(--jl-spring), opacity 120ms;
+  }
+  & .jl-pick-bar button:hover { scale: 1.05; }
+  & .jl-pick-bar button:active { scale: .92; transition: scale 90ms var(--jl-quick); }
+  & .jl-pick-bar button:focus-visible { outline: 2px solid var(--jl-accent); outline-offset: 2px; }
+  & .jl-pick-bar button[hidden] { display: none; }
+  & .jl-pick-bar .jl-pick-all { border-color: transparent; background: none; color: var(--jl-muted); }
+  & .jl-pick-bar .jl-pick-get { color: #fff !important; text-shadow: 0 1px 1px rgb(0 0 0 / .25); background: var(--jl-accent-fill) padding-box, var(--jl-accent-edge) border-box; animation: jl-soft-pop 450ms var(--jl-spring); }
+  & .jl-pick-bar .jl-pick-get:disabled { opacity: .45; cursor: default; scale: 1; }
+  /* the header's own buttons take its grey text, by id, so ours say so more strongly */
+  & #Resources .jl-pick-bar button { color: var(--jl-text) !important; }
+  & #Resources .jl-pick-bar .jl-pick-all { color: var(--jl-muted) !important; }
+  & #Resources .jl-pick-bar .jl-pick-get { color: #fff !important; }
+  & #Resources .jl-pick-bar .jl-pick-get:not(:disabled) { opacity: 1 !important; }
+  & .jl-pick-bar .jl-pick-get::before {
+    content: ""; display: inline-block; width: 15px; height: 15px; margin-right: 6px; vertical-align: -3px; background-color: currentColor;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M11 3h2v9.2l3.3-3.3 1.4 1.4L12 16l-5.7-5.7 1.4-1.4 3.3 3.3zM5 18h14v2H5z'/%3E%3C/svg%3E") center / contain no-repeat;
+  }
+  & .jl-pick {
+    flex: none; width: 20px; height: 20px; margin: 0 12px 0 0; accent-color: var(--jl-accent); cursor: pointer; animation: jl-check 450ms var(--jl-spring);
+  }
+  & #Resources tr.jl-pickable { cursor: pointer; }
+  & #Resources tr.jl-picked { outline: 2px solid color-mix(in srgb, var(--jl-accent) 75%, transparent); outline-offset: -2px; border-radius: 12px; }
+  @media (max-width: 1100px) { & .jl-pick-bar .jl-pick-all { display: none; } }
+  & .jl-recent ol li { display: flex; align-items: center; gap: 2px; }
+  & .jl-recent ol li > a { flex: 1; min-width: 0; }
+
   /* ---------- favorite folders: a star on the row, first in the list and at the top of the tree ---------- */
   & .jl-fav-star {
     position: relative; z-index: 1; flex: none; width: 34px; height: 34px; margin-left: auto; padding: 0; border: 0; border-radius: 9px; background: none; cursor: pointer;
@@ -854,3 +996,7 @@ html[data-jl="dark"] {
 html:not([data-jl]) .jl-history { display: none; }
 html:not([data-jl-room]) .jl-room-home { display: none; }
 html:not([data-jl]) .jl-tree { display: none; }
+
+@keyframes jl-recent-spin { to { rotate: 360deg; } }
+@keyframes jl-shake { 25% { translate: -3px 0; } 75% { translate: 3px 0; } }
+@keyframes jl-toast-in { from { translate: 0 30px; opacity: 0; } }

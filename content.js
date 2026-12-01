@@ -11,13 +11,45 @@
     : /\.panopto\.(eu|com)$/.test(location.hostname) ? 'video' : null;
   let readerOn = true;
 
+  // Where the sun is reckoned from: the capital of your time zone, which is close enough for sunrise to the minute or
+  // so, and needs no permission. Anywhere else, the time zone's own longitude at a middling latitude.
+  const PLACES = {
+    'Europe/Copenhagen': [55.68, 12.57], 'Atlantic/Faroe': [62.01, -6.77], 'America/Nuuk': [64.18, -51.72],
+    'Europe/Oslo': [59.91, 10.75], 'Europe/Stockholm': [59.33, 18.07], 'Europe/Helsinki': [60.17, 24.94],
+    'Europe/Berlin': [52.52, 13.40], 'Europe/Amsterdam': [52.37, 4.90], 'Europe/London': [51.51, -0.13],
+    'Europe/Paris': [48.86, 2.35], 'Europe/Madrid': [40.42, -3.70], 'Europe/Rome': [41.90, 12.50],
+  };
+  const place = () => {
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    return PLACES[zone] || [50, -new Date().getTimezoneOffset() / 4];
+  };
+  // NOAA's sunrise equation, good to a few minutes
+  function sunIsUp(now = new Date()) {
+    const [lat, lon] = place();
+    const rad = Math.PI / 180;
+    const day = Math.floor((now - Date.UTC(now.getUTCFullYear(), 0, 0)) / 864e5);
+    const year = 2 * Math.PI / 365 * (day - 1);
+    const equation = 229.18 * (0.000075 + 0.001868 * Math.cos(year) - 0.032077 * Math.sin(year) - 0.014615 * Math.cos(2 * year) - 0.040849 * Math.sin(2 * year));
+    const tilt = 0.006918 - 0.399912 * Math.cos(year) + 0.070257 * Math.sin(year) - 0.006758 * Math.cos(2 * year)
+      + 0.000907 * Math.sin(2 * year) - 0.002697 * Math.cos(3 * year) + 0.00148 * Math.sin(3 * year);
+    const cos = Math.cos(90.833 * rad) / (Math.cos(lat * rad) * Math.cos(tilt)) - Math.tan(lat * rad) * Math.tan(tilt);
+    if (cos > 1) return false;    // the sun doesn't rise today
+    if (cos < -1) return true;    // nor set
+    const hours = Math.acos(cos) / rad;
+    const minutes = now.getUTCHours() * 60 + now.getUTCMinutes();
+    const rise = 720 - 4 * (lon + hours) - equation, set = 720 - 4 * (lon - hours) - equation;
+    const within = (m, a, b) => (a <= b ? m >= a && m < b : m >= a || m < b);   // a day can wrap past midnight UTC
+    return within(minutes, (rise + 1440) % 1440, (set + 1440) % 1440);
+  }
+
   const apply = () => {
     if (theme === 'off' || (reader && !readerOn)) {
       delete root.dataset.jl;
       delete root.dataset.jlReader;
       return;
     }
-    root.dataset.jl = theme === 'auto' ? (dark.matches ? 'dark' : 'light') : theme;
+    const shown = theme === 'auto' ? (dark.matches ? 'dark' : 'light') : theme === 'sun' ? (sunIsUp() ? 'light' : 'dark') : theme;
+    if (root.dataset.jl !== shown) root.dataset.jl = shown;
     if (reader) root.dataset.jlReader = reader;
   };
   const remember = (key, value) => {
@@ -51,6 +83,7 @@
     if (reader && changes[readerKey(reader)]) setReader(changes[readerKey(reader)].newValue);
   });
   dark.addEventListener('change', apply);
+  setInterval(() => { if (theme === 'sun') apply(); }, 60000);   // follows the sun while the page is open
   if (reader) addEventListener('load', () => dispatchEvent(new Event('resize')));
 
   function readerSwitch(key, onShow, text = 'jlearning reader', fallback = true) {
@@ -80,6 +113,19 @@
 
   // The page around a viewer holds its "open" link; the switch between our reader and theirs goes beside it.
   // With our reader on, that row joins the viewer's toolbar (see the end of readers.css).
+  // A file opened in a hidden frame by the download button (see downloadFile) only passes on where to fetch it, and stops.
+  if (location.hostname === 'resource.itslearning.com' && location.pathname === '/File/View.aspx' && window.name.startsWith('jl-download:')) {
+    const params = new URLSearchParams(location.search);
+    const object = params.get('LearningObjectId'), instance = params.get('LearningObjectInstanceId');
+    if (object && instance) {
+      top.postMessage({ jlDownload: {
+        id: window.name.slice('jl-download:'.length),
+        url: `https://resource.itslearning.com/Proxy/DownloadRedirect.ashx?LearningObjectId=${object}&LearningObjectInstanceId=${instance}`,
+      } }, params.get('itslearningbaseurl') || 'https://ek.itslearning.com');   // the school's own itslearning address
+      window.stop();
+    }
+  }
+
   if (location.pathname === '/File/View.aspx') {
     document.addEventListener('DOMContentLoaded', () => {
       const kind = /.pptx?$/i.test(document.title) ? 'ppt' : /.pdf$/i.test(document.title) ? 'pdf' : null;
@@ -471,6 +517,511 @@
     });
   }
 
+  // Downloading a file from a list. itslearning's download address needs two ids that only its own file page has, behind
+  // a sign-in hop to another of its sites. So the file opens in a hidden frame, which passes the address back (see the
+  // top of this file), and the page goes there; the file is sent as a download, so the page itself stays. A file opens
+  // as usual if that doesn't work out within 15 seconds. Each address is remembered while the page is open.
+  const addresses = new Map();
+  addEventListener('message', event => {
+    const found = event.data?.jlDownload;
+    if (event.origin !== 'https://resource.itslearning.com' || !found) return;
+    addresses.get(found.id)?.resolve(found.url);
+  });
+  // where file `id` can be fetched from, or null
+  function addressOf(id) {
+    let entry = addresses.get(id);
+    if (entry) return entry.ready;
+    entry = {};
+    entry.ready = new Promise(resolve => {
+      entry.resolve = resolve;
+      setTimeout(() => resolve(null), 15000);
+    }).then(url => {
+      if (!url) addresses.delete(id);   // try again next time
+      return url;
+    });
+    addresses.set(id, entry);
+    fetch(`/LearningToolElement/ViewLearningToolElement.aspx?LearningToolElementId=${id}`)
+      .then(response => response.text())
+      .then(html => {
+        const src = new DOMParser().parseFromString(html, 'text/html').querySelector('iframe[src*="LoginSSO"]')?.getAttribute('src');
+        if (!src) throw new Error('no frame');
+        const frame = document.createElement('iframe');
+        frame.name = `jl-download:${id}`;
+        frame.className = 'jl-download-frame';
+        frame.setAttribute('aria-hidden', 'true');
+        frame.tabIndex = -1;
+        frame.src = src;
+        document.body.append(frame);
+        entry.ready.finally(() => frame.remove());
+      })
+      .catch(() => entry.resolve(null));
+    return entry.ready;
+  }
+  const mark = (button, state) => {
+    if (!button) return;
+    button.classList.remove('jl-busy', 'jl-progress', 'jl-done', 'jl-failed');
+    if (state) button.classList.add(state);
+    if (state === 'jl-done' || state === 'jl-failed') setTimeout(() => button.classList.remove(state), 1600);
+  };
+  // how far, 0 to 1, as a ring round the button
+  const fill = (button, share) => {
+    if (!button) return;
+    button.classList.add('jl-progress');
+    button.style.setProperty('--jl-share', Math.min(1, share));
+  };
+  const save = (blob, name) => {
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = name;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+  };
+  async function downloadFile(id, fallback, button, title) {
+    if (button.classList.contains('jl-busy') || button.classList.contains('jl-progress')) return;
+    mark(button, 'jl-busy');   // a spinning ring while its address is found
+    const url = await addressOf(id);
+    if (!url) {
+      mark(button, 'jl-failed');
+      location.assign(fallback);
+      return;
+    }
+    try {
+      const parts = await contentsOf(url, (got, total) => {
+        button.classList.remove('jl-busy');
+        fill(button, total ? got / total : 0.5);
+      });
+      fill(button, 1);
+      save(new Blob(parts), safeName(parts.name || title));
+      setTimeout(() => mark(button, 'jl-done'), 250);
+    } catch {
+      mark(button, 'jl-done');
+      location.assign(url);   // the browser fetches it itself, as before
+    }
+  }
+
+  /* ---------- whole folders, and several things at once, as one zip ---------- */
+  // a file's contents, through the extension's background (background.js), as the page itself may not read them
+  const fromBase64 = text => Uint8Array.from(atob(text), char => char.charCodeAt(0));
+  const contentsOf = (url, progress) => new Promise((resolve, reject) => {
+    const port = chrome.runtime.connect({ name: 'jl-file' });
+    const parts = [];
+    let total = 0, got = 0;
+    port.onMessage.addListener(message => {
+      if ('total' in message) { total = message.total; parts.name = message.name; progress?.(0, total); }
+      else if (message.piece) {
+        const part = fromBase64(message.piece);
+        parts.push(part);
+        got += part.length;
+        progress?.(got, total);
+      } else {
+        port.disconnect();
+        if (message.done) resolve(parts); else reject(new Error(message.error));
+      }
+    });
+    port.onDisconnect.addListener(() => reject(new Error('disconnected')));
+    port.postMessage({ url });
+  });
+  async function elementsIn(folder) {
+    const all = [];
+    for (let page = 0; page < 20; page++) {
+      const response = await fetch(`/restapi/resources/folder/${folder}/elements/v1?pageIndex=${page}&pageSize=100&searchString=&sortBy=ModifiedDT:Descending`);
+      if (!response.ok) break;
+      const { elements = [] } = await response.json();
+      all.push(...elements);
+      if (elements.length < 100) break;
+    }
+    return all;
+  }
+  const isFileItem = item => !item.isFolder && /ExtensionId=5009\b/.test(item.iconUrl || '');
+  const safeName = name => name.replace(/[\\/:*?"<>|]+/g, '_').replace(/[. ]+$/, '').trim() || 'uden navn';
+  const folderIdIn = url => url?.match(/FolderID=(\d+)/)?.[1];
+
+  // A small card at the bottom of the page says how far it has come.
+  const toast = document.createElement('div');
+  toast.className = 'jl-toast';
+  toast.setAttribute('role', 'status');
+  const toastText = document.createElement('span');
+  const toastBar = document.createElement('i');
+  toast.append(toastText, toastBar);
+  // share: how much is done, 0 to 1, or nothing while it's still finding out
+  const say = (text, state, share) => {
+    toastText.textContent = text;
+    toast.style.setProperty('--jl-share', share ?? 0);
+    toast.classList.toggle('jl-measured', share !== undefined);
+    toast.dataset.state = state || 'busy';
+    if (!toast.isConnected) document.body.append(toast);
+    clearTimeout(toast.hideTimer);
+    if (state) toast.hideTimer = setTimeout(() => toast.remove(), state === 'failed' ? 6000 : 3500);
+  };
+
+  // picks: [{ type: 'file' | 'folder', id, title }] → one zip called `name`.zip, with folders as folders
+  let zipping = false;
+  async function downloadZip(picks, name, button) {
+    if (zipping) return;
+    zipping = true;
+    mark(button, 'jl-busy');
+    try {
+      say('Finder filerne …');
+      const files = [], left = [], folders = [], seen = new Set();
+      const unique = path => {
+        let candidate = path, n = 2;
+        while (seen.has(candidate.toLowerCase())) candidate = path.replace(/(\.[^./]+)?$/, ` (${n++})$1`);
+        seen.add(candidate.toLowerCase());
+        return candidate;
+      };
+      const walk = async (folder, path, depth) => {
+        if (depth > 12) return;
+        folders.push(path);
+        for (const item of await elementsIn(folder)) {
+          if (item.isFolder) await walk(String(item.elementId), `${path}${safeName(item.title)}/`, depth + 1);
+          else if (isFileItem(item)) files.push({ id: String(item.elementId), path: unique(path + safeName(item.title)) });
+          else left.push(`${path}${item.title}  ${new URL(item.elementUrl, location.href).href}`);
+        }
+      };
+      for (const pick of picks) {
+        if (pick.type === 'folder') await walk(pick.id, `${safeName(pick.title)}/`, 0);
+        else files.push({ id: pick.id, path: unique(safeName(pick.title)) });
+      }
+      if (!files.length) throw new Error('Der er ingen filer at hente her.');
+
+      const entries = [], failed = [];
+      let done = 0, next = 0;
+      say(`Henter 0 af ${files.length} filer …`, undefined, 0);
+      const worker = async () => {
+        while (next < files.length) {
+          const file = files[next++];
+          try {
+            const url = await addressOf(file.id);
+            if (!url) throw new Error('no address');
+            entries.push({ path: file.path, parts: await contentsOf(url) });
+          } catch {
+            failed.push(file.path);
+          }
+          done++;
+          say(`Henter ${done} af ${files.length} filer …`, undefined, done / files.length);
+          if (button) { button.classList.remove('jl-busy'); fill(button, done / files.length); }
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(6, files.length) }, worker));   // six at a time: most of the wait is itslearning's sign-in hop per file
+      if (!entries.length) throw new Error('Filerne kunne ikke hentes.');
+      const notes = [];
+      if (failed.length) notes.push('Kunne ikke hentes:', ...failed, '');
+      if (left.length) notes.push('Ikke filer, så ikke med (åbn dem på itslearning):', ...left, '');
+      if (notes.length) entries.push({ path: 'Ikke med.txt', parts: [new TextEncoder().encode(notes.join('\r\n'))] });
+      for (const path of folders) entries.push({ path, parts: [] });   // so empty folders are there too
+      entries.sort((a, b) => a.path.localeCompare(b.path, 'da'));
+
+      say('Pakker zip-filen …', undefined, 1);
+      const blob = jlZip(entries);
+      const zipName = `${safeName(name)}.zip`;
+      save(blob, zipName);
+      mark(button, 'jl-done');
+      say(failed.length ? `Hentet, men ${failed.length} fil${failed.length > 1 ? 'er' : ''} kunne ikke komme med (se Ikke med.txt)` : `${zipName} er hentet`, failed.length ? 'failed' : 'done');
+    } catch (error) {
+      mark(button, 'jl-failed');
+      say(error.message.startsWith('Der') || error.message.startsWith('Filerne') ? error.message : 'Mappen kunne ikke hentes.', 'failed');
+    } finally {
+      zipping = false;
+    }
+  }
+
+  function makeDownloadButton(id, fallback, title, folder) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'jl-download';
+    const label = folder ? `Hent ${title} som zip` : `Hent ${title}`;
+    button.title = label;
+    button.setAttribute('aria-label', label);
+    button.addEventListener('click', event => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (folder) downloadZip([{ type: 'folder', id: folder, title }], title, button);
+      else downloadFile(id, fallback, button, title);
+    });
+    return button;
+  }
+
+  // Picking several: "Vælg" by the list's "Handlinger" puts a box on each file and folder, and "Hent" beside it fetches
+  // them: one file as it is, anything more as one zip. A click anywhere on a row ticks it while picking. What you've
+  // ticked survives the site redrawing, and a new folder starts with nothing ticked.
+  const picking = { on: false, ids: new Set(), folder: location.search };
+  const pickBar = document.createElement('div');
+  pickBar.className = 'jl-pick-bar';
+  const pickToggle = document.createElement('button');
+  pickToggle.type = 'button';
+  pickToggle.className = 'jl-pick-toggle';
+  const pickAll = document.createElement('button');
+  pickAll.type = 'button';
+  pickAll.className = 'jl-pick-all';
+  const pickGet = document.createElement('button');
+  pickGet.type = 'button';
+  pickGet.className = 'jl-pick-get';
+  pickBar.append(pickAll, pickToggle, pickGet);
+  const pickRows = () => [...document.querySelectorAll('#Resources .prom-table__body tr[id]')].filter(row => row.querySelector('.jl-download'));
+  function paintPicking() {
+    pickBar.classList.toggle('jl-picking', picking.on);
+    pickToggle.textContent = picking.on ? 'Annuller' : 'Vælg';
+    pickToggle.setAttribute('aria-pressed', picking.on);
+    const rows = pickRows();
+    const all = rows.length > 0 && rows.every(row => picking.ids.has(row.id));
+    pickAll.textContent = all ? 'Fravælg alle' : 'Vælg alle';
+    pickAll.hidden = !picking.on;
+    pickGet.hidden = !picking.on;
+    const busy = pickGet.classList.contains('jl-busy');
+    pickGet.disabled = !picking.ids.size || busy;
+    if (!busy) pickGet.textContent = picking.ids.size ? `Hent ${picking.ids.size}` : 'Hent';
+    for (const row of rows) {
+      row.classList.toggle('jl-pickable', picking.on);
+      row.classList.toggle('jl-picked', picking.on && picking.ids.has(row.id));
+      let box = row.querySelector('.jl-pick');
+      if (!picking.on) { box?.remove(); continue; }
+      if (!box) {
+        box = document.createElement('input');
+        box.type = 'checkbox';
+        box.className = 'jl-pick';
+        box.setAttribute('aria-label', `Vælg ${row.querySelector('a.prom-link')?.textContent.trim()}`);
+        box.addEventListener('change', () => {
+          if (box.checked) picking.ids.add(row.id); else picking.ids.delete(row.id);
+          paintPicking();
+        });
+        row.querySelector('.prom-table-cell__data')?.prepend(box);
+      }
+      box.checked = picking.ids.has(row.id);
+    }
+  }
+  const stopPicking = () => {
+    picking.on = false;
+    picking.ids.clear();
+    paintPicking();
+  };
+  pickToggle.addEventListener('click', () => {
+    if (picking.on) stopPicking();
+    else { picking.on = true; paintPicking(); }
+  });
+  pickAll.addEventListener('click', () => {
+    const rows = pickRows();
+    const all = rows.every(row => picking.ids.has(row.id));
+    for (const row of rows) if (all) picking.ids.delete(row.id); else picking.ids.add(row.id);
+    paintPicking();
+  });
+  pickGet.addEventListener('click', async () => {
+    const picks = pickRows().filter(row => picking.ids.has(row.id)).map(row => {
+      const link = row.querySelector('a.prom-link');
+      const folder = folderIdIn(link?.getAttribute('href'));
+      return { type: folder ? 'folder' : 'file', id: folder || row.id, title: link?.textContent.trim() || 'fil', href: link?.href, button: row.querySelector('.jl-download') };
+    });
+    if (!picks.length) return;
+    if (picks.length === 1) {
+      picks[0].button?.click();
+      stopPicking();
+      return;
+    }
+    pickGet.classList.add('jl-busy');
+    pickGet.disabled = true;
+    pickGet.textContent = 'Henter …';
+    const here = document.querySelector('#Resources .prom-page-header__header-title-text')?.textContent.trim() || 'Ressourcer';   // the folder you're in
+    await downloadZip(picks, here, null);
+    pickGet.classList.remove('jl-busy');
+    stopPicking();
+  });
+  // a click on a row ticks it, instead of opening it
+  document.addEventListener('click', event => {
+    if (!picking.on) return;
+    const row = event.target.closest?.('#Resources .prom-table__body tr.jl-pickable');
+    if (!row || event.target.closest('.jl-pick, .jl-download, .jl-fav-star, .prom-table-cell__button-dropdown')) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (picking.ids.has(row.id)) picking.ids.delete(row.id); else picking.ids.add(row.id);
+    paintPicking();
+  }, true);
+
+  // A download button on every file and folder in the list, furthest to the right. Files are rows whose icon is
+  // itslearning's file tool; folders are rows with a folder link.
+  function downloadRows() {
+    if (picking.folder !== location.search) {
+      picking.folder = location.search;
+      if (picking.on || picking.ids.size) stopPicking();
+    }
+    for (const row of document.querySelectorAll('#Resources .prom-table__body tr[id]')) {
+      if (row.querySelector('.jl-download')) continue;
+      const link = row.querySelector('a.prom-link');
+      const actions = row.querySelector('.prom-table-cell__button-dropdown');
+      if (!link || !actions) continue;
+      const folder = folderIdIn(link.getAttribute('href'));
+      if (!folder && !/ExtensionId=5009\b/.test(row.querySelector('.prom-table-cell__icon')?.src || '')) continue;
+      actions.after(makeDownloadButton(row.id, link.href, link.textContent.trim(), folder));
+      actions.parentElement.classList.add('jl-actions');
+    }
+    // "Vælg" sits in the header beside "Handlinger", when there's something to pick
+    const header = [...document.querySelectorAll('#Resources .prom-table__header-cell')].at(-1);
+    const any = pickRows().length > 0;
+    if (header && any && pickBar.parentElement !== header) {
+      header.append(pickBar);
+      header.classList.add('jl-pick-cell');
+    } else if (!any && pickBar.isConnected) {
+      pickBar.remove();
+    }
+    if (pickToggle.textContent === '' || pickRows().some(row => row.classList.contains('jl-pickable') !== picking.on)) paintPicking();
+  }
+
+  // "Nyligt tilføjet": the newest files in the whole room, from every folder, newest first. Finding them takes one request
+  // per folder, so it only happens once you open it, a few at a time, and the answer is kept for ten minutes.
+  function addRecent() {
+    const folderIn = url => url?.match(/FolderID=(\d+)/)?.[1];
+    const KEEP_MS = 10 * 60000, SHOWN = 25, MAX_FOLDERS = 300;
+    const panel = document.createElement('details');
+    panel.className = 'jl-recent';
+    const summary = document.createElement('summary');
+    summary.innerHTML = '<span class="jl-recent-title">Nyligt tilføjet</span><span class="jl-recent-note"></span>';
+    const body = document.createElement('div');
+    body.className = 'jl-recent-body';
+    const list = document.createElement('ol');
+    const more = document.createElement('button');
+    more.type = 'button';
+    more.className = 'jl-recent-more';
+    more.textContent = 'Vis flere';
+    more.hidden = true;
+    const status = document.createElement('p');
+    status.className = 'jl-recent-status';
+    body.append(status, list, more);
+    panel.append(summary, body);
+    const note = summary.querySelector('.jl-recent-note');
+
+    let home = null, files = null, shown = SHOWN, loading = null;
+    const cacheKey = () => `jl-recent2:${home}`;
+    // itslearning writes dates as 05-10-2026
+    const iso = text => text?.replace(/^(\d{2})-(\d{2})-(\d{4})$/, '$3-$2-$1') ?? '';
+    const day = new Intl.DateTimeFormat('da-DK', { day: 'numeric', month: 'short' });
+    const dayYear = new Intl.DateTimeFormat('da-DK', { day: 'numeric', month: 'short', year: 'numeric' });
+    const when = stamp => {
+      const date = new Date(`${stamp}T00:00`);
+      if (Number.isNaN(date.getTime())) return '';
+      const days = Math.round((new Date().setHours(0, 0, 0, 0) - date.getTime()) / 864e5);
+      if (days === 0) return 'I dag';
+      if (days === 1) return 'I går';
+      return (date.getFullYear() === new Date().getFullYear() ? day : dayYear).format(date);
+    };
+    const kind = title => (title.match(/\.([a-z0-9]{2,5})$/i)?.[1] || '').toLowerCase();
+
+    function show() {
+      note.textContent = files ? `${files.length} filer` : '';
+      list.replaceChildren(...(files || []).slice(0, shown).map(file => {
+        const item = document.createElement('li');
+        const link = document.createElement('a');
+        link.href = file.url;
+        link.title = file.title;
+        const badge = document.createElement('span');
+        badge.className = 'jl-recent-kind';
+        badge.dataset.kind = kind(file.title) || 'fil';
+        badge.textContent = (kind(file.title) || 'fil').slice(0, 4);
+        const text = document.createElement('span');
+        text.className = 'jl-recent-text';
+        const name = document.createElement('b');
+        name.textContent = file.title;
+        const where = document.createElement('small');
+        where.textContent = file.folder;
+        text.append(name, where);
+        const date = document.createElement('time');
+        date.dateTime = file.date;
+        date.textContent = when(file.date);
+        link.append(badge, text, date);
+        item.append(link);
+        if (file.isFile) item.append(makeDownloadButton(file.id, file.url, file.title));
+        return item;
+      }));
+      more.hidden = !files || files.length <= shown;
+    }
+
+    async function crawl() {
+      const queue = [{ id: home, name: 'Ressourcer' }];
+      const seen = new Set([home]);
+      const found = [];
+      let active = 0, done = 0;
+      const worker = async () => {
+        while (queue.length || active) {
+          if (!queue.length) { await new Promise(resolve => setTimeout(resolve, 40)); continue; }
+          const folder = queue.shift();
+          active++;
+          try {
+            for (let page = 0; page < 20; page++) {
+              const response = await fetch(`/restapi/resources/folder/${folder.id}/elements/v1?pageIndex=${page}&pageSize=100&searchString=&sortBy=ModifiedDT:Descending`);
+              if (!response.ok) break;
+              const { elements = [] } = await response.json();
+              for (const item of elements) {
+                const id = String(item.elementId);
+                if (item.isFolder) {
+                  if (!seen.has(id) && seen.size < MAX_FOLDERS) { seen.add(id); queue.push({ id, name: item.title }); }
+                } else {
+                  found.push({ id: id, title: item.title, url: item.elementUrl, date: iso(item.publishedDate), folder: folder.name, isFile: /ExtensionId=5009\b/.test(item.iconUrl || '') });
+                }
+              }
+              if (elements.length < 100) break;
+            }
+          } catch {}
+          active--;
+          done++;
+          status.textContent = `Kigger i mapperne … ${done} af ${seen.size}`;
+        }
+      };
+      await Promise.all([worker(), worker(), worker(), worker()]);
+      return found.sort((a, b) => b.date.localeCompare(a.date));   // ISO dates sort as text; ties keep the newest-changed order
+    }
+
+    async function load(fresh) {
+      if (loading) return loading;
+      if (!fresh) {
+        try {
+          const kept = JSON.parse(sessionStorage.getItem(cacheKey()));
+          if (kept && Date.now() - kept.at < KEEP_MS) { files = kept.files; show(); return; }
+        } catch {}
+      }
+      panel.classList.add('jl-recent-loading');
+      status.textContent = 'Kigger i mapperne …';
+      loading = crawl().then(found => {
+        files = found;
+        try { sessionStorage.setItem(cacheKey(), JSON.stringify({ at: Date.now(), files })); } catch {}
+        status.textContent = files.length ? '' : 'Der er ingen filer i rummet endnu.';
+        show();
+      }).finally(() => {
+        panel.classList.remove('jl-recent-loading');
+        loading = null;
+      });
+      return loading;
+    }
+
+    more.addEventListener('click', () => { shown += SHOWN; show(); });
+    panel.addEventListener('toggle', () => {
+      try { localStorage.setItem('jl-recent-open', panel.open); } catch {}
+      if (panel.open && home) load(false);
+    });
+
+    // above the folder's list; the site redraws its page, so this checks after each change
+    const place = () => {
+      const table = document.querySelector('#Resources .prom-table');
+      if (!table || !home) return;
+      const spot = table.closest('.prom-table__container, .prom-table-wrapper') || table;
+      if (panel.nextElementSibling !== spot) spot.before(panel);
+      downloadRows();
+    };
+    let queued = false;
+    new MutationObserver(() => {
+      if (queued) return;
+      queued = true;
+      requestAnimationFrame(() => { queued = false; place(); });
+    }).observe(root, { childList: true, subtree: true });
+
+    whenReady(() => document.getElementById('resources-page'), link => {
+      home = folderIn(link.href);
+      if (!home) return;
+      place();
+      let open = false;
+      try { open = localStorage.getItem('jl-recent-open') === 'true'; } catch {}
+      if (open) panel.open = true;   // the toggle event loads it
+    });
+  }
+
   // The clearer view of a room: nothing under the title, Ressourcer and Planer as the front page's main cards, and the
   // rest under "Mere" in the title row. The layout is in theme.css. The site's scripts can redraw its bar after we've
   // added to it, so this checks on every change and puts back what went missing.
@@ -574,6 +1125,7 @@
       if (location.pathname.startsWith('/Resources')) {
         sortNewestFirst();
         addFolderTree();
+        addRecent();
       }
     });
   }
