@@ -59,6 +59,7 @@ Needs Chrome 120 or newer. Also loads in Edge.
 - `video.js`: our video player, for videos on itslearning that would otherwise get the browser's plain controls.
 - `panopto.css`, `panopto.js`: Panopto's player, which plays most of itslearning's videos, in the same look. Panopto does the playing.
 - `background.js`, `zip.js`: downloading from Ressourcer. itslearning sends files from another of its sites, which pages may not read, so the background fetches them; `zip.js` packs folders into a zip.
+- `schedule.js`: today's TimeEdit timetable in place of a room's "Seneste ændringer", if you choose so (popup or the block itself).
 - `tools/e2e-core.js`, `tools/zip-test.js`: checks to run before a release (see each file).
 - `generated/site-dark.css`: itslearning's own stylesheets, reduced to their colours and remapped to dark.
 - `generated/icons/`: the site's dark icons, recoloured for a dark page. Pages load only the ones they show.

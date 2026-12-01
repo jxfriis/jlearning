@@ -46,3 +46,13 @@ button.row:active { scale: 1; }
   transition: translate 750ms var(--jl-spring);
 }
 .row[aria-checked="true"] i { translate: 18px 0; }
+
+/* the TimeEdit link */
+.field { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; color: #A196AB; font-size: 12px; }
+.field input {
+  box-sizing: border-box; width: 100%; height: 34px; padding: 0 10px; color: #EFEBF2; font: inherit; font-size: 12px;
+  border: 1px solid transparent; border-top-width: 2px; border-radius: 10px;
+  background: linear-gradient(#0C090E, #0C090E) padding-box, linear-gradient(#030204 0%, #1A151F 50%, #342C3B 100%) border-box;
+}
+.field input:focus { outline: 2px solid #F5821F; outline-offset: 1px; }
+.field small { font-size: 11px; line-height: 1.4; }

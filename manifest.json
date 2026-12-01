@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "jlearning",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "description": "Friis's raised 3D look and elastic motion for itslearning.",
   "minimum_chrome_version": "120",
   "permissions": [
@@ -42,7 +42,8 @@
         "generated/known.js",
         "zip.js",
         "content.js",
-        "video.js"
+        "video.js",
+        "schedule.js"
       ],
       "run_at": "document_start",
       "all_frames": true,
