@@ -625,7 +625,7 @@ html[data-jl] {
   & .jl-recent-more[hidden] { display: none; }
 
   /* ---------- today's timetable, in place of Seneste ændringer (schedule.js) ---------- */
-  & li.jl-today-on > :not(.jl-today) { display: none !important; }
+  & li.jl-today-on > :not(.jl-today, .jl-today-heading) { display: none !important; }
   & .jl-today-offer-row { display: flex; align-items: center; gap: 10px; }
   & .jl-today-offer, & .jl-today-switch, & .jl-today-now, & .jl-today-jump, & .jl-today-save {
     height: 30px; padding: 0 12px; font: inherit; font-size: 12.5px; font-weight: 600; white-space: nowrap; cursor: pointer; color: var(--jl-text);
@@ -665,35 +665,60 @@ html[data-jl] {
   & .jl-today-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
   & .jl-today-chips span { padding: 4px 10px; font-size: 12.5px; font-weight: 600; color: var(--jl-accent-text, var(--jl-accent)); border-radius: 999px; background: color-mix(in srgb, var(--jl-accent) 14%, transparent); }
 
-  & .jl-today-grid { position: relative; margin: 6px 0 4px; }
-  & .jl-today-hour {
-    position: absolute; left: 0; right: 0; height: 0; padding-left: 4px; color: var(--jl-muted); font-size: 11px; font-variant-numeric: tabular-nums; line-height: 0;
-    border-top: 1px solid var(--jl-divider);
+  & .jl-today-heading { display: flex; align-items: center; gap: 10px; height: 26px; margin-bottom: 0; }   /* the same height as Opslag's heading, so the cards line up */
+  & .jl-today-heading h2 { margin: 0 !important; font-size: 19px !important; font-weight: 700; }
+  & .jl-today-heading::before {
+    content: ""; flex: none; width: 22px; height: 22px; background-color: var(--jl-muted);
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M7 2h2v2h6V2h2v2h3a1 1 0 0 1 1 1v15a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3zm12 7H5v10h14zM7 11h4v4H7z'/%3E%3C/svg%3E") center / contain no-repeat;
   }
-  & .jl-today-hour::before { content: none; }
+
+  /* the day: hours in a column of their own, a thin line beside each, the lessons on top */
+  & .jl-today-grid { position: relative; margin: 4px 0 6px; }
+  & .jl-today-hour { position: absolute; left: 44px; right: 0; height: 0; border-top: 1px solid var(--jl-divider); }
+  & .jl-today-hour span {
+    position: absolute; left: -44px; top: -8px; width: 38px; color: var(--jl-muted); font-size: 11px; line-height: 16px;
+    font-variant-numeric: tabular-nums; text-align: right;
+  }
   & .jl-today-event {
-    position: absolute; box-sizing: border-box; display: flex; flex-direction: column; gap: 1px; overflow: hidden; padding: 6px 9px 6px 11px;
+    position: absolute; z-index: 2; box-sizing: border-box; display: flex; flex-direction: column; gap: 2px; overflow: hidden; padding: 8px 11px;
     color: var(--jl-text); font-size: 12px; line-height: 1.3;
-    border: 1px solid transparent; border-bottom-width: 3px; border-radius: 11px;
+    border: 1px solid transparent; border-bottom-width: 3px; border-radius: 12px;
     background: var(--jl-raised-fill) padding-box, var(--jl-raised-edge) border-box;
-    box-shadow: inset 3px 0 0 var(--jl-accent);
-    transition: opacity 300ms, scale 550ms var(--jl-spring);
+    box-shadow: var(--jl-soft-shadow);
+    transition: scale 550ms var(--jl-spring);
   }
-  & .jl-today-event:hover { scale: 1.02; z-index: 2; }
-  & .jl-today-event b { overflow: hidden; font-size: 13px; font-weight: 650; white-space: nowrap; text-overflow: ellipsis; }
-  & .jl-today-time { overflow: hidden; color: var(--jl-muted); font-variant-numeric: tabular-nums; white-space: nowrap; text-overflow: ellipsis; }
-  & .jl-today-kind { color: var(--jl-accent-text, var(--jl-accent)); font-weight: 600; }
-  & .jl-today-event.jl-past { opacity: .5; box-shadow: inset 3px 0 0 var(--jl-faint); }
-  & .jl-today-event.jl-now {
-    color: #fff; background: var(--jl-accent-fill) padding-box, var(--jl-accent-edge) border-box; box-shadow: var(--jl-soft-shadow);
+  & .jl-today-event:hover { scale: 1.02; z-index: 4; }
+  & .jl-today-top-row { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+  & .jl-today-event b { overflow: hidden; font-size: 13.5px; font-weight: 650; white-space: nowrap; text-overflow: ellipsis; }
+  & .jl-today-teacher { overflow: hidden; color: var(--jl-muted); white-space: nowrap; text-overflow: ellipsis; }
+  & .jl-today-meta { display: flex; align-items: center; gap: 6px; margin-top: auto; min-width: 0; }
+  & .jl-today-when { display: inline-flex; align-items: baseline; gap: 6px; white-space: nowrap; }
+  & .jl-today-when time { font-weight: 650; font-variant-numeric: tabular-nums; }
+  & .jl-today-when small { color: var(--jl-muted); font-size: 11px; }
+  & .jl-today-room {
+    margin-left: auto; overflow: hidden; padding: 1px 7px; font-size: 11px; font-weight: 600; white-space: nowrap; text-overflow: ellipsis;
+    border-radius: 6px; background: var(--jl-inset-fill); box-shadow: inset 0 0 0 1px var(--jl-line);
   }
-  & .jl-today-event.jl-now .jl-today-time { color: rgb(255 255 255 / .85); }
-  & .jl-today-event.jl-now .jl-today-kind { color: #fff; }
-  & .jl-today-line { position: absolute; left: 40px; right: 0; z-index: 3; height: 0; border-top: 2px solid var(--jl-accent); pointer-events: none; transition: top 1s var(--jl-settle, ease-out); }
+  & .jl-today-kind { flex: none; padding: 0 6px; font-size: 10.5px; font-weight: 700; color: var(--jl-accent-text, var(--jl-accent)); border-radius: 5px; background: color-mix(in srgb, var(--jl-accent) 14%, transparent); }
+  /* over: flat and quiet, with a tick, but easy to read */
+  & .jl-today-event.jl-past { color: var(--jl-muted); border-color: var(--jl-line); border-width: 1px; background: var(--jl-panel-fill) padding-box, var(--jl-line) border-box; box-shadow: none; }
+  & .jl-today-event.jl-past b { color: var(--jl-muted); }
+  & .jl-today-event.jl-past .jl-today-top-row::after {
+    content: ""; flex: none; width: 14px; height: 14px; margin-left: auto; align-self: center; background-color: var(--jl-ok);
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M9.5 16.2 5.3 12l-1.4 1.4 5.6 5.6L20.1 8.4 18.7 7z'/%3E%3C/svg%3E") center / contain no-repeat;
+  }
+  & .jl-today-event.jl-past .jl-today-room { background: none; }
+  /* now: the whole card in orange */
+  & .jl-today-event.jl-now { color: #fff; background: var(--jl-accent-fill) padding-box, var(--jl-accent-edge) border-box; }
+  & .jl-today-event.jl-now :is(b, .jl-today-when time) { color: #fff; }
+  & .jl-today-event.jl-now :is(.jl-today-teacher, .jl-today-when small) { color: rgb(255 255 255 / .85); }
+  & .jl-today-event.jl-now .jl-today-room { color: #fff; background: rgb(0 0 0 / .14); box-shadow: none; }
+  & .jl-today-event.jl-now .jl-today-kind { color: #fff; background: rgb(0 0 0 / .14); }
+  /* the time now: a line across the lessons, its time in the hours' column, exactly where that hour's label would be */
+  & .jl-today-line { position: absolute; left: 38px; right: 0; z-index: 5; height: 0; border-top: 2px solid var(--jl-accent); box-shadow: 0 -1px 0 rgb(255 255 255 / .75), 0 1px 0 rgb(255 255 255 / .75);   /* shows on the orange lesson too */ pointer-events: none; transition: top 1s var(--jl-settle, ease-out); }
   & .jl-today-line[hidden] { display: none; }
-  & .jl-today-line::before { content: ""; position: absolute; left: -5px; top: -6px; width: 10px; height: 10px; border-radius: 50%; background: var(--jl-accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--jl-accent) 30%, transparent); animation: jl-breathe 2.4s ease-in-out infinite; }
   & .jl-today-line span {
-    position: absolute; left: -40px; top: -9px; width: 34px; padding: 1px 0; text-align: center; font-size: 10.5px; font-weight: 700; font-variant-numeric: tabular-nums;
+    position: absolute; left: -38px; top: -10px; width: 38px; height: 18px; box-sizing: border-box; padding: 0; text-align: center; font-size: 11px; line-height: 18px; font-weight: 700; font-variant-numeric: tabular-nums;
     color: #fff; border-radius: 6px; background: var(--jl-accent);
   }
 

@@ -5,13 +5,18 @@
   if (window !== top || !location.hostname.endsWith('.itslearning.com')) return;
   const root = document.documentElement;
   const KEEP_MS = 20 * 60000;   // TimeEdit itself says its calendar changes at most every 20 minutes
-  const HOUR = 54;               // pixels per hour on the timeline
+  const HOUR = 64;               // pixels per hour on the timeline
+  const GUTTER = 44;             // the hours' column
   let settings = { scheduleOn: false, scheduleUrl: '' };
   let events = null, shownDay = startOfDay(new Date()), widget = null, panel = null, ticker = null;
 
   function startOfDay(date) { const day = new Date(date); day.setHours(0, 0, 0, 0); return day; }
   const sameDay = (a, b) => startOfDay(a).getTime() === startOfDay(b).getTime();
-  const clock = date => date.toLocaleTimeString('da-DK', { hour: '2-digit', minute: '2-digit' });
+  const clock = date => `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+  const length = (from, to) => {
+    const minutes = Math.round((to - from) / 60000), hours = Math.floor(minutes / 60), rest = minutes % 60;
+    return [hours && `${hours} t`, rest && `${rest} min`].filter(Boolean).join(' ');
+  };
   const validUrl = url => /^https:\/\/[^/]+\/.+\.ics(\?.*)?$/i.test(url.trim());
 
   /* ---------- reading the calendar ---------- */
@@ -134,7 +139,8 @@
     const grid = element('div', 'jl-today-grid');
     grid.style.height = `${(last - first) * HOUR}px`;
     for (let hour = first; hour <= last; hour++) {
-      const mark = element('div', 'jl-today-hour', String(hour).padStart(2, '0'));
+      const mark = element('div', 'jl-today-hour');
+      mark.append(element('span', '', `${String(hour).padStart(2, '0')}:00`));
       mark.style.top = `${(hour - first) * HOUR}px`;
       grid.append(mark);
     }
@@ -150,18 +156,24 @@
       const together = timed.filter(other => other.start < item.end && item.start < other.end);
       const width = Math.max(...together.map(other => other.lane)) + 1;
       const card = element('div', 'jl-today-event');
-      card.style.top = `${minutes(item.start) / 60 * HOUR}px`;
-      card.style.height = `${Math.max(22, (item.end - item.start) / 36e5 * HOUR - 3)}px`;
-      card.style.left = `calc(46px + (100% - 46px) * ${item.lane / width})`;
-      card.style.width = `calc((100% - 46px) / ${width} - 4px)`;
+      card.style.top = `${minutes(item.start) / 60 * HOUR + 2}px`;
+      card.style.height = `${Math.max(30, (item.end - item.start) / 36e5 * HOUR - 5)}px`;
+      card.style.left = `calc(${GUTTER}px + (100% - ${GUTTER}px) * ${item.lane / width})`;
+      card.style.width = `calc((100% - ${GUTTER}px) / ${width} - 4px)`;
       if (item.end <= now) card.classList.add('jl-past');
       else if (item.start <= now) card.classList.add('jl-now');
-      card.title = [item.title, item.kind, item.teacher, item.room].filter(Boolean).join('\n');
-      card.append(
-        element('b', '', item.title),
-        element('span', 'jl-today-time', `${clock(item.start)}–${clock(item.end)}${item.room ? ` · ${item.room}` : ''}`),
-      );
-      if (item.kind && item.kind !== 'Undervisning') card.append(element('span', 'jl-today-kind', item.kind));
+      card.title = [item.title, item.teacher, `${clock(item.start)} – ${clock(item.end)}`, item.room, item.kind].filter(Boolean).join('\n');
+      const when = element('span', 'jl-today-when');
+      when.append(element('time', '', `${clock(item.start)} – ${clock(item.end)}`), element('small', '', length(item.start, item.end)));
+      const top = element('div', 'jl-today-top-row');
+      top.append(element('b', '', item.title));
+      if (item.kind && item.kind !== 'Undervisning') top.append(element('span', 'jl-today-kind', item.kind));
+      card.append(top);
+      if (item.teacher) card.append(element('span', 'jl-today-teacher', item.teacher));
+      const foot = element('div', 'jl-today-meta');
+      foot.append(when);
+      if (item.room) foot.append(element('span', 'jl-today-room', item.room));
+      card.append(foot);
       grid.append(card);
     }
     if (sameDay(shownDay, now)) {
@@ -237,14 +249,16 @@
     offerSwitch(block);
     const on = settings.scheduleOn && root.dataset.jl !== undefined;
     block.classList.toggle('jl-today-on', on);
-    if (!on) { panel?.remove(); panel = null; return; }
+    if (!on) { panel?.heading.remove(); panel?.remove(); panel = null; return; }
     if (!panel) {
       panel = element('section', 'jl-today');
       panel.setAttribute('aria-label', 'Dagens skema');
-      block.append(panel);
+      panel.heading = element('div', 'jl-today-heading');
+      panel.heading.append(element('h2', '', 'Skema'));
+      block.append(panel.heading, panel);
       draw();
       refresh(false);
-    } else if (!panel.isConnected) block.append(panel);
+    } else if (!panel.isConnected) block.append(panel.heading, panel);
   }
   async function refresh(fresh) {
     if (!validUrl(settings.scheduleUrl)) { draw(); return; }
