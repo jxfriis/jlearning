@@ -248,13 +248,17 @@
   // PowerPoint opens in a frame whose history this page's navigation can't see, so only a folder list, which is
   // all this page's own history, greys out forward.
   function makeHistoryButtons() {
-    const back = makeButton('Tilbage', 'jl-back', () => history.back());
+    // Back goes back, or, on a page with nothing behind it (opened in a new tab, say), to the room's front page.
+    const back = makeButton('Tilbage', 'jl-back', () => {
+      const home = document.querySelector('.jl-room-home[href]');
+      if (history.length > 1 || !home) history.back();
+      else location.assign(home.href);
+    });
     const forward = makeButton('Frem', 'jl-forward', () => history.forward());
     const arrows = document.createElement('div');
     arrows.className = 'jl-history';
     arrows.append(back, forward);
     const refresh = () => {
-      back.disabled = history.length <= 1;
       forward.disabled = location.pathname.startsWith('/Resources') && window.navigation?.canGoForward === false;
     };
     window.navigation?.addEventListener('currententrychange', refresh);
