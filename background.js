@@ -12,10 +12,12 @@ const toBase64 = bytes => {
 
 chrome.runtime.onConnect.addListener(port => {
   if (port.name !== 'jl-file') return;
+  const stop = new AbortController();
+  port.onDisconnect.addListener(() => stop.abort());   // cancelled, or the page was left
   port.onMessage.addListener(async ({ url }) => {
     try {
       if (!ALLOWED.test(url)) throw new Error('not an itslearning download');
-      const response = await fetch(url, { credentials: 'include' });
+      const response = await fetch(url, { credentials: 'include', signal: stop.signal });
       if (!response.ok) throw new Error(`status ${response.status}`);
       // the file's own name, which may carry an extension its title in itslearning lacks
       const disposition = response.headers.get('content-disposition') || '';
@@ -39,7 +41,7 @@ chrome.runtime.onConnect.addListener(port => {
       if (held.length) send(held);
       port.postMessage({ done: true });
     } catch (error) {
-      port.postMessage({ error: String(error?.message || error) });
+      if (!stop.signal.aborted) port.postMessage({ error: String(error?.message || error) });
     }
   });
 });

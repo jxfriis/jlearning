@@ -527,8 +527,8 @@
 
   // Downloading a file from a list. itslearning's download address needs two ids that only its own file page has, behind
   // a sign-in hop to another of its sites. So the file opens in a hidden frame, which passes the address back (see the
-  // top of this file), and the page goes there; the file is sent as a download, so the page itself stays. A file opens
-  // as usual if that doesn't work out within 15 seconds. Each address is remembered while the page is open.
+  // top of this file), and the background fetches it from there. A file opens as usual if that doesn't work out within
+  // 15 seconds. Each address is remembered while the page is open.
   const addresses = new Map();
   addEventListener('message', event => {
     const found = event.data?.jlDownload;
@@ -565,18 +565,6 @@
       .catch(() => entry.resolve(null));
     return entry.ready;
   }
-  const mark = (button, state) => {
-    if (!button) return;
-    button.classList.remove('jl-busy', 'jl-progress', 'jl-done', 'jl-failed');
-    if (state) button.classList.add(state);
-    if (state === 'jl-done' || state === 'jl-failed') setTimeout(() => button.classList.remove(state), 1600);
-  };
-  // how far, 0 to 1, as a ring round the button
-  const fill = (button, share) => {
-    if (!button) return;
-    button.classList.add('jl-progress');
-    button.style.setProperty('--jl-share', Math.min(1, share));
-  };
   const save = (blob, name) => {
     const link = document.createElement('a');
     link.href = URL.createObjectURL(blob);
@@ -586,55 +574,14 @@
     link.remove();
     setTimeout(() => URL.revokeObjectURL(link.href), 60000);
   };
-  async function downloadFile(id, fallback, button, title) {
-    if (button.classList.contains('jl-busy') || button.classList.contains('jl-progress')) return;
-    mark(button, 'jl-busy');   // a spinning ring while its address is found
-    const url = await addressOf(id);
-    if (!url) {
-      mark(button, 'jl-failed');
-      location.assign(fallback);
-      return;
-    }
-    try {
-      const parts = await contentsOf(url, (got, total) => {
-        button.classList.remove('jl-busy');
-        fill(button, total ? got / total : 0.5);
-      });
-      fill(button, 1);
-      save(new Blob(parts), safeName(parts.name || title));
-      setTimeout(() => mark(button, 'jl-done'), 250);
-    } catch {
-      mark(button, 'jl-done');
-      location.assign(url);   // the browser fetches it itself, as before
-    }
-  }
-
-  /* ---------- whole folders, and several things at once, as one zip ---------- */
-  // a file's contents, through the extension's background (background.js), as the page itself may not read them
-  const fromBase64 = text => Uint8Array.from(atob(text), char => char.charCodeAt(0));
-  const contentsOf = (url, progress) => new Promise((resolve, reject) => {
-    const port = chrome.runtime.connect({ name: 'jl-file' });
-    const parts = [];
-    let total = 0, got = 0;
-    port.onMessage.addListener(message => {
-      if ('total' in message) { total = message.total; parts.name = message.name; progress?.(0, total); }
-      else if (message.piece) {
-        const part = fromBase64(message.piece);
-        parts.push(part);
-        got += part.length;
-        progress?.(got, total);
-      } else {
-        port.disconnect();
-        if (message.done) resolve(parts); else reject(new Error(message.error));
-      }
-    });
-    port.onDisconnect.addListener(() => reject(new Error('disconnected')));
-    port.postMessage({ url });
-  });
-  async function elementsIn(folder) {
+  const safeName = name => name.replace(/[\\/:*?"<>|]+/g, '_').replace(/[. ]+$/, '').trim() || 'uden navn';
+  const folderIdIn = url => url?.match(/FolderID=(\d+)/)?.[1];
+  const isFileItem = item => !item.isFolder && /ExtensionId=5009\b/.test(item.iconUrl || '');
+  const folderTitle = () => document.querySelector('#Resources .prom-page-header__header-title-text')?.textContent.trim() || 'Ressourcer';
+  async function elementsIn(folder, signal) {
     const all = [];
     for (let page = 0; page < 20; page++) {
-      const response = await fetch(`/restapi/resources/folder/${folder}/elements/v1?pageIndex=${page}&pageSize=100&searchString=&sortBy=ModifiedDT:Descending`);
+      const response = await fetch(`/restapi/resources/folder/${folder}/elements/v1?pageIndex=${page}&pageSize=100&searchString=&sortBy=ModifiedDT:Descending`, { signal });
       if (!response.ok) break;
       const { elements = [] } = await response.json();
       all.push(...elements);
@@ -642,112 +589,331 @@
     }
     return all;
   }
-  const isFileItem = item => !item.isFolder && /ExtensionId=5009\b/.test(item.iconUrl || '');
-  const safeName = name => name.replace(/[\\/:*?"<>|]+/g, '_').replace(/[. ]+$/, '').trim() || 'uden navn';
-  const folderIdIn = url => url?.match(/FolderID=(\d+)/)?.[1];
 
-  // A small card at the bottom of the page says how far it has come.
-  const toast = document.createElement('div');
-  toast.className = 'jl-toast';
-  toast.setAttribute('role', 'status');
-  const toastText = document.createElement('span');
-  const toastBar = document.createElement('i');
-  toast.append(toastText, toastBar);
-  // share: how much is done, 0 to 1, or nothing while it's still finding out
-  const say = (text, state, share) => {
-    toastText.textContent = text;
-    toast.style.setProperty('--jl-share', share ?? 0);
-    toast.classList.toggle('jl-measured', share !== undefined);
-    toast.dataset.state = state || 'busy';
-    if (!toast.isConnected) document.body.append(toast);
-    clearTimeout(toast.hideTimer);
-    if (state) toast.hideTimer = setTimeout(() => toast.remove(), state === 'failed' ? 6000 : 3500);
+  // a file's contents, through the extension's background (background.js), as the page itself may not read them
+  const fromBase64 = text => Uint8Array.from(atob(text), char => char.charCodeAt(0));
+  const contentsOf = (url, progress, signal) => new Promise((resolve, reject) => {
+    const port = chrome.runtime.connect({ name: 'jl-file' });
+    const parts = [];
+    let total = 0, got = 0;
+    const end = (settle, value) => { signal.removeEventListener('abort', stop); settle(value); };
+    const stop = () => { port.disconnect(); end(reject, new Error('cancelled')); };   // which also stops the background's fetch
+    signal.addEventListener('abort', stop);
+    port.onMessage.addListener(message => {
+      if ('total' in message) { total = message.total; parts.name = message.name; progress(0, total); }
+      else if (message.piece) {
+        const part = fromBase64(message.piece);
+        parts.push(part);
+        got += part.length;
+        progress(got, total);
+      } else {
+        port.disconnect();
+        if (message.done) end(resolve, parts); else end(reject, new Error(message.error));
+      }
+    });
+    port.onDisconnect.addListener(() => end(reject, new Error('disconnected')));
+    port.postMessage({ url });
+  });
+
+  /* ---------- downloads: each is a job that lives apart from the button that started it ---------- */
+  // job: { key, title, state: finding | loading | packing | done | failed | cancelled, files, controller, started, note }
+  // file: { id, name, folder, path, state: waiting | finding | loading | done | failed, got, total }
+  const jobs = [];
+  const active = job => ['finding', 'loading', 'packing'].includes(job.state);
+  const jobOf = key => jobs.findLast(job => job.key === key);
+  const shareOf = job => {
+    if (job.state === 'done' || job.state === 'packing') return 1;
+    if (!job.files.length) return 0;
+    return job.files.reduce((sum, file) => sum + (file.state === 'done' || file.state === 'failed' ? 1
+      : file.state === 'loading' ? (file.total ? Math.min(1, file.got / file.total) : 0.5) : 0), 0) / job.files.length;
   };
+  // six files at a time over all downloads: most of the wait is itslearning's sign-in hop per file
+  const line = [];
+  let running = 0;
+  async function slot(signal, work) {
+    if (running >= 6) await new Promise(resolve => line.push(resolve));
+    running++;
+    try {
+      signal.throwIfAborted();
+      return await work();
+    } finally {
+      running--;
+      line.shift()?.();
+    }
+  }
+  const unlessStopped = (promise, signal) => new Promise((resolve, reject) => {
+    const stop = () => reject(new Error('cancelled'));
+    if (signal.aborted) return stop();
+    signal.addEventListener('abort', stop, { once: true });
+    promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', stop));
+  });
+  async function fetchFile(file, signal) {
+    return slot(signal, async () => {
+      file.state = 'finding';
+      repaint();
+      const url = await unlessStopped(addressOf(file.id), signal);
+      if (!url) throw new Error('no address');
+      file.state = 'loading';
+      const parts = await contentsOf(url, (got, total) => { file.got = got; file.total = total; repaint(); }, signal);
+      file.state = 'done';
+      repaint();
+      return parts;
+    });
+  }
+
+  // leaving the page would stop what's being fetched, so the browser asks first
+  const askBeforeLeaving = event => event.preventDefault();
+  function dropJob(job) {
+    job.view?.root.remove();
+    jobs.splice(jobs.indexOf(job), 1);
+  }
+  function startJob(key, title, work) {
+    const before = jobOf(key);
+    if (before && active(before)) return;
+    if (before) dropJob(before);   // a new try takes the old one's place
+    const job = { key, title, state: 'finding', files: [], controller: new AbortController(), started: Date.now(), note: '' };
+    jobs.push(job);
+    addEventListener('beforeunload', askBeforeLeaving);
+    repaint();
+    work(job, job.controller.signal).then(() => { job.state = 'done'; }, error => {
+      job.state = job.controller.signal.aborted ? 'cancelled' : 'failed';
+      if (job.state === 'failed') job.note = error.forUser || 'Kunne ikke hentes.';
+    }).finally(() => {
+      job.ended = Date.now();
+      if (!jobs.some(active)) removeEventListener('beforeunload', askBeforeLeaving);
+      repaint();
+      setTimeout(repaint, 1700);   // the button's tick goes away again
+      job.after?.();
+    });
+  }
+  const cancelJob = job => { if (active(job) && job.state !== 'packing') job.controller.abort(); };
+  const forUser = text => Object.assign(new Error(text), { forUser: text });
+
+  function downloadFile(id, fallback, title, folder) {
+    startJob(`file:${id}`, title, async (job, signal) => {
+      const file = { id, name: title, folder, state: 'waiting', got: 0, total: 0 };
+      job.files.push(file);
+      job.state = 'loading';
+      try {
+        const parts = await fetchFile(file, signal);
+        save(new Blob(parts), safeName(parts.name || title));
+      } catch (error) {
+        file.state = 'failed';
+        // the browser can open it as usual, unless that would stop other downloads
+        if (!signal.aborted) job.after = () => { if (!jobs.some(active)) location.assign(fallback); };
+        throw error;
+      }
+    });
+  }
 
   // picks: [{ type: 'file' | 'folder', id, title }] → one zip called `name`.zip, with folders as folders
-  let zipping = false;
-  async function downloadZip(picks, name, button) {
-    if (zipping) return;
-    zipping = true;
-    mark(button, 'jl-busy');
-    try {
-      say('Finder filerne …');
-      const files = [], left = [], folders = [], seen = new Set();
+  function downloadZip(picks, name, key) {
+    startJob(key, `${safeName(name)}.zip`, async (job, signal) => {
+      const left = [], folders = [], seen = new Set();
       const unique = path => {
         let candidate = path, n = 2;
         while (seen.has(candidate.toLowerCase())) candidate = path.replace(/(\.[^./]+)?$/, ` (${n++})$1`);
         seen.add(candidate.toLowerCase());
         return candidate;
       };
+      const add = (id, title, folder) => job.files.push({ id, name: title, folder: folder.replace(/\/$/, '').replaceAll('/', ' › '), path: unique(folder + safeName(title)), state: 'waiting', got: 0, total: 0 });
       const walk = async (folder, path, depth) => {
         if (depth > 12) return;
         folders.push(path);
-        for (const item of await elementsIn(folder)) {
+        for (const item of await elementsIn(folder, signal)) {
           if (item.isFolder) await walk(String(item.elementId), `${path}${safeName(item.title)}/`, depth + 1);
-          else if (isFileItem(item)) files.push({ id: String(item.elementId), path: unique(path + safeName(item.title)) });
+          else if (isFileItem(item)) add(String(item.elementId), item.title, path);
           else left.push(`${path}${item.title}  ${new URL(item.elementUrl, location.href).href}`);
+          repaint();
         }
       };
       for (const pick of picks) {
-        if (pick.type === 'folder') await walk(pick.id, `${safeName(pick.title)}/`, 0);
-        else files.push({ id: pick.id, path: unique(safeName(pick.title)) });
+        if (pick.type === 'folder') await walk(pick.id, `${unique(safeName(pick.title))}/`, 0);
+        else add(pick.id, pick.title, '');
       }
-      if (!files.length) throw new Error('Der er ingen filer at hente her.');
-
-      const entries = [], failed = [];
-      let done = 0, next = 0;
-      say(`Henter 0 af ${files.length} filer …`, undefined, 0);
-      const worker = async () => {
-        while (next < files.length) {
-          const file = files[next++];
-          try {
-            const url = await addressOf(file.id);
-            if (!url) throw new Error('no address');
-            entries.push({ path: file.path, parts: await contentsOf(url) });
-          } catch {
-            failed.push(file.path);
-          }
-          done++;
-          say(`Henter ${done} af ${files.length} filer …`, undefined, done / files.length);
-          if (button) { button.classList.remove('jl-busy'); fill(button, done / files.length); }
+      if (!job.files.length) throw forUser('Der er ingen filer at hente her.');
+      job.state = 'loading';
+      job.loading = Date.now();
+      const entries = [];
+      await Promise.all(job.files.map(async file => {
+        try {
+          entries.push({ path: file.path, parts: await fetchFile(file, signal) });
+        } catch {
+          file.state = 'failed';
+          repaint();
         }
-      };
-      await Promise.all(Array.from({ length: Math.min(6, files.length) }, worker));   // six at a time: most of the wait is itslearning's sign-in hop per file
-      if (!entries.length) throw new Error('Filerne kunne ikke hentes.');
+      }));
+      signal.throwIfAborted();
+      const failed = job.files.filter(file => file.state === 'failed');
+      if (!entries.length) throw forUser('Filerne kunne ikke hentes.');
+      job.state = 'packing';
+      repaint();
+      await new Promise(resolve => setTimeout(resolve, 50));   // so "Pakker" gets to show
       const notes = [];
-      if (failed.length) notes.push('Kunne ikke hentes:', ...failed, '');
+      if (failed.length) notes.push('Kunne ikke hentes:', ...failed.map(file => file.path), '');
       if (left.length) notes.push('Ikke filer, så ikke med (åbn dem på itslearning):', ...left, '');
       if (notes.length) entries.push({ path: 'Ikke med.txt', parts: [new TextEncoder().encode(notes.join('\r\n'))] });
       for (const path of folders) entries.push({ path, parts: [] });   // so empty folders are there too
       entries.sort((a, b) => a.path.localeCompare(b.path, 'da'));
-
-      say('Pakker zip-filen …', undefined, 1);
-      const blob = jlZip(entries);
-      const zipName = `${safeName(name)}.zip`;
-      save(blob, zipName);
-      mark(button, 'jl-done');
-      say(failed.length ? `Hentet, men ${failed.length} fil${failed.length > 1 ? 'er' : ''} kunne ikke komme med (se Ikke med.txt)` : `${zipName} er hentet`, failed.length ? 'failed' : 'done');
-    } catch (error) {
-      mark(button, 'jl-failed');
-      say(error.message.startsWith('Der') || error.message.startsWith('Filerne') ? error.message : 'Mappen kunne ikke hentes.', 'failed');
-    } finally {
-      zipping = false;
-    }
+      save(jlZip(entries), job.title);
+      if (failed.length) job.note = `${failed.length} fil${failed.length > 1 ? 'er' : ''} kom ikke med, se Ikke med.txt`;
+    });
   }
 
-  function makeDownloadButton(id, fallback, title, folder) {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'jl-download';
-    const label = folder ? `Hent ${title} som zip` : `Hent ${title}`;
-    button.title = label;
-    button.setAttribute('aria-label', label);
+  /* ---------- the downloads button by "Sorter efter", and the list it opens ---------- */
+  const make = (tag, className, text) => {
+    const el = document.createElement(tag);
+    if (className) el.className = className;
+    if (text !== undefined) el.textContent = text;
+    if (tag === 'button') el.type = 'button';
+    return el;
+  };
+  const sheet = make('div', 'jl-downloads-sheet');
+  sheet.popover = 'auto';   // closes on a click elsewhere and on Escape
+  sheet.setAttribute('aria-label', 'Downloads');
+  const sheetClear = make('button', 'jl-downloads-clear', 'Ryd færdige');
+  const sheetHead = make('div', 'jl-downloads-head');
+  sheetHead.append(make('strong', '', 'Downloads'), sheetClear);
+  const sheetList = make('div', 'jl-downloads-list');
+  sheet.append(sheetHead, sheetList);
+  const opener = make('button', 'jl-downloads');
+  const openerText = make('span');
+  opener.append(make('i'), openerText);
+  opener.popoverTargetElement = sheet;
+  sheetClear.addEventListener('click', () => {
+    for (const job of jobs.filter(item => !active(item))) dropJob(job);
+    if (!jobs.length) sheet.hidePopover();
+    repaint();
+  });
+  const placeSheet = () => {
+    const at = opener.getBoundingClientRect();
+    const width = Math.min(420, innerWidth - 24);
+    const below = at.top < innerHeight / 2;
+    Object.assign(sheet.style, {
+      width: `${width}px`,
+      left: `${Math.max(12, Math.min(at.right - width, innerWidth - width - 12))}px`,
+      top: below ? `${Math.max(12, at.bottom + 8)}px` : 'auto',
+      bottom: below ? 'auto' : `${Math.max(12, innerHeight - at.top + 8)}px`,
+      maxHeight: `${Math.max(200, (below ? innerHeight - at.bottom : at.top) - 24)}px`,
+    });
+  };
+  sheet.addEventListener('toggle', event => { if (event.newState === 'open') { paint(); placeSheet(); } });
+  addEventListener('resize', () => { if (sheet.matches(':popover-open')) placeSheet(); });
+  addEventListener('scroll', () => { if (sheet.matches(':popover-open')) placeSheet(); }, { passive: true, capture: true });
+
+  const size = bytes => (bytes >= 1e6 ? `${(bytes / 1e6).toFixed(1).replace('.', ',')} MB` : `${Math.max(1, Math.round(bytes / 1e3))} kB`);
+  const duration = ms => {
+    const seconds = Math.max(1, Math.round(ms / 1000));
+    return seconds < 60 ? `${seconds} sek.` : `${Math.floor(seconds / 60)} min. ${seconds % 60} sek.`;
+  };
+  function statusOf(job) {
+    const done = job.files.filter(file => file.state === 'done').length;
+    const got = job.files.reduce((sum, file) => sum + file.got, 0);
+    if (job.state === 'finding') return `Finder filerne … ${job.files.length || ''}`.trim();
+    if (job.state === 'packing') return 'Pakker zip-filen …';
+    if (job.state === 'cancelled') return 'Annulleret';
+    if (job.state === 'failed') return job.note;
+    if (job.state === 'done') return [`Hentet, ${size(got)} på ${duration(job.ended - job.started)}`, job.note].filter(Boolean).join('. ');
+    const share = shareOf(job);
+    const spent = Date.now() - (job.loading || job.started);
+    return [job.files.length > 1 && `${done} af ${job.files.length} filer`, got && size(got), `${Math.round(share * 100)} %`,
+      share > 0.05 && spent > 1500 && `ca. ${duration(spent * (1 - share) / share)} tilbage`].filter(Boolean).join(' · ');
+  }
+  const fileStatus = file => ({ waiting: 'Venter', finding: 'Finder …', done: 'Hentet', failed: 'Fejlede' })[file.state]
+    || (file.total ? `${Math.round(file.got / file.total * 100)} % af ${size(file.total)}` : size(file.got));
+  // each job and file keeps its own row, which is only updated, so a click or a scroll isn't lost to a redraw
+  function viewOf(job) {
+    if (job.view) return job.view;
+    const root = make('section', 'jl-job');
+    const top = make('div', 'jl-job-top');
+    const stop = make('button', 'jl-job-stop');
+    stop.title = 'Annuller';
+    stop.setAttribute('aria-label', `Annuller ${job.title}`);
+    stop.addEventListener('click', () => cancelJob(job));
+    top.append(make('b', '', job.title), stop);
+    const bar = make('div', 'jl-job-bar');
+    const status = make('p');
+    const files = make('ol');
+    root.append(top, bar, status, files);
+    sheetList.prepend(root);
+    return (job.view = { root, bar, status, files, stop, rows: new Map() });
+  }
+  function paintJob(job) {
+    const view = viewOf(job);
+    view.root.dataset.state = job.state;
+    view.bar.style.setProperty('--jl-share', shareOf(job));
+    view.status.textContent = statusOf(job);
+    view.stop.hidden = !active(job) || job.state === 'packing';
+    for (const file of job.files) {
+      let row = view.rows.get(file);
+      if (!row) {
+        row = { root: make('li'), note: make('span') };
+        const text = make('div');
+        text.append(make('b', '', file.name), make('small', '', file.folder || ''));
+        row.root.append(text, row.note);
+        view.files.append(row.root);
+        view.rows.set(file, row);
+      }
+      row.root.dataset.state = file.state;
+      row.note.textContent = job.state === 'cancelled' && file.state !== 'done' ? 'Annulleret' : fileStatus(file);
+    }
+  }
+  function paintButton(button) {
+    const job = jobOf(button.dataset.key);
+    const recent = job?.ended && Date.now() - job.ended < 1600;
+    const going = !!job && active(job);
+    const measured = going && job.state !== 'finding' && shareOf(job) > 0;
+    button.classList.toggle('jl-busy', going && !measured);
+    button.classList.toggle('jl-progress', measured);
+    button.classList.toggle('jl-done', !!recent && job.state === 'done');
+    button.classList.toggle('jl-failed', !!recent && job.state === 'failed');
+    button.style.setProperty('--jl-share', going ? shareOf(job) : 0);
+    const label = going ? 'Annuller download' : button.dataset.label;
+    if (button.title !== label) { button.title = label; button.setAttribute('aria-label', label); }
+  }
+  function paint() {
+    for (const button of document.querySelectorAll('.jl-download')) paintButton(button);
+    const going = jobs.filter(active);
+    const share = going.length ? going.reduce((sum, job) => sum + shareOf(job), 0) / going.length : 1;
+    opener.style.setProperty('--jl-share', share);
+    opener.dataset.state = going.length ? 'busy' : jobs.at(-1)?.state === 'done' ? 'done' : 'ended';
+    const text = going.length ? `Henter ${Math.round(share * 100)} %` : 'Downloads';
+    if (openerText.textContent !== text) openerText.textContent = text;
+    placeDownloads();
+    if (sheet.matches(':popover-open')) for (const job of jobs) paintJob(job);
+    sheetClear.hidden = !jobs.some(job => !active(job));
+  }
+  let painting = false;
+  function repaint() {
+    if (painting) return;
+    painting = true;
+    setTimeout(() => { painting = false; paint(); }, 100);   // a timer, as frames stop in a tab you've left
+  }
+  // beside "Sorter efter" where there's a list; in an empty folder, at the bottom of the window
+  function placeDownloads() {
+    if (!jobs.length) { opener.remove(); return; }
+    if (!sheet.isConnected) document.body.append(sheet);
+    const sort = [...document.querySelectorAll('#Resources button')].find(button => !opener.contains(button) && /^\s*Sorter efter/.test(button.textContent));
+    const spot = sort?.closest('section') || sort;
+    if (spot) {
+      if (opener.nextElementSibling !== spot) spot.before(opener);
+      opener.parentElement.classList.add('jl-downloads-row');
+    } else if (opener.parentElement !== document.body) document.body.append(opener);
+  }
+
+  function makeDownloadButton(id, fallback, title, folder, where) {
+    const button = make('button', 'jl-download');
+    button.dataset.key = folder ? `folder:${folder}` : `file:${id}`;
+    button.dataset.label = folder ? `Hent ${title} som zip` : `Hent ${title}`;
     button.addEventListener('click', event => {
       event.preventDefault();
       event.stopPropagation();
-      if (folder) downloadZip([{ type: 'folder', id: folder, title }], title, button);
-      else downloadFile(id, fallback, button, title);
+      const job = jobOf(button.dataset.key);
+      if (job && active(job)) cancelJob(job);   // a second click stops it
+      else if (folder) downloadZip([{ type: 'folder', id: folder, title }], title, button.dataset.key);
+      else downloadFile(id, fallback, title, where || folderTitle());
     });
+    paintButton(button);
     return button;
   }
 
@@ -777,9 +943,8 @@
     pickAll.textContent = all ? 'Fravælg alle' : 'Vælg alle';
     pickAll.hidden = !picking.on;
     pickGet.hidden = !picking.on;
-    const busy = pickGet.classList.contains('jl-busy');
-    pickGet.disabled = !picking.ids.size || busy;
-    if (!busy) pickGet.textContent = picking.ids.size ? `Hent ${picking.ids.size}` : 'Hent';
+    pickGet.disabled = !picking.ids.size;
+    pickGet.textContent = picking.ids.size ? `Hent ${picking.ids.size}` : 'Hent';
     for (const row of rows) {
       row.classList.toggle('jl-pickable', picking.on);
       row.classList.toggle('jl-picked', picking.on && picking.ids.has(row.id));
@@ -814,24 +979,18 @@
     for (const row of rows) if (all) picking.ids.delete(row.id); else picking.ids.add(row.id);
     paintPicking();
   });
-  pickGet.addEventListener('click', async () => {
+  let picked = 0;
+  pickGet.addEventListener('click', () => {
     const picks = pickRows().filter(row => picking.ids.has(row.id)).map(row => {
       const link = row.querySelector('a.prom-link');
       const folder = folderIdIn(link?.getAttribute('href'));
-      return { type: folder ? 'folder' : 'file', id: folder || row.id, title: link?.textContent.trim() || 'fil', href: link?.href, button: row.querySelector('.jl-download') };
+      return { type: folder ? 'folder' : 'file', id: folder || row.id, title: link?.textContent.trim() || 'fil', button: row.querySelector('.jl-download') };
     });
     if (!picks.length) return;
     if (picks.length === 1) {
-      picks[0].button?.click();
-      stopPicking();
-      return;
-    }
-    pickGet.classList.add('jl-busy');
-    pickGet.disabled = true;
-    pickGet.textContent = 'Henter …';
-    const here = document.querySelector('#Resources .prom-page-header__header-title-text')?.textContent.trim() || 'Ressourcer';   // the folder you're in
-    await downloadZip(picks, here, null);
-    pickGet.classList.remove('jl-busy');
+      const job = jobOf(picks[0].button.dataset.key);
+      if (!job || !active(job)) picks[0].button.click();   // a click on one under way would stop it
+    } else downloadZip(picks, folderTitle(), `picks:${++picked}`);
     stopPicking();
   });
   // a click on a row ticks it, instead of opening it
@@ -936,7 +1095,7 @@
         date.textContent = when(file.date);
         link.append(badge, text, date);
         item.append(link);
-        if (file.isFile) item.append(makeDownloadButton(file.id, file.url, file.title));
+        if (file.isFile) item.append(makeDownloadButton(file.id, file.url, file.title, undefined, file.folder));
         return item;
       }));
       more.hidden = !files || files.length <= shown;
@@ -1007,6 +1166,7 @@
 
     // above the folder's list; the site redraws its page, so this checks after each change
     const place = () => {
+      placeDownloads();
       const table = document.querySelector('#Resources .prom-table');
       if (!table || !home) return;
       const spot = table.closest('.prom-table__container, .prom-table-wrapper') || table;
