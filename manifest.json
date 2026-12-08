@@ -41,6 +41,7 @@
       "js": [
         "generated/known.js",
         "zip.js",
+        "pptx.js",
         "content.js",
         "video.js",
         "schedule.js"

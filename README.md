@@ -28,7 +28,12 @@ row on every page in a room, and Ressourcer always opens a folder with the newes
 PDFs and PowerPoints open in jlearning's reader: the same viewers (PDF.js and Microsoft's PowerPoint viewer) with our
 look and bigger controls, so the documents still render exactly as before. The switch beside the file's open link
 flips between ours and theirs, one setting per file type, and the toolbar popup has the same two switches.
-`readers.css` holds the styling. Microsoft can change its viewer at any time, which could break the PowerPoint skin;
+`readers.css` holds the styling.
+
+A PowerPoint can be searched, which Microsoft's viewer can't do: "Søg" (or Ctrl+F) fetches the .pptx once, reads the
+text of each slide and its notes (`pptx.js`), and a result moves the viewer to its slide through its own slide menu.
+
+Microsoft can change its viewer at any time, which could break the PowerPoint skin;
 if it does, the switch brings back the original.
 
 Needs Chrome 120 or newer. Also loads in Edge.
@@ -56,11 +61,12 @@ Needs Chrome 120 or newer. Also loads in Edge.
 - `tokens.css`: the palette.
 - `theme.css`: the Friis look, by hand. Start here to change how something looks.
 - `readers.css`: the PDF and PowerPoint readers.
+- `pptx.js`: the text of a .pptx, slide by slide, for searching a PowerPoint.
 - `video.js`: our video player, for videos on itslearning that would otherwise get the browser's plain controls.
 - `panopto.css`, `panopto.js`: Panopto's player, which plays most of itslearning's videos, in the same look. Panopto does the playing.
 - `background.js`, `zip.js`: downloading from Ressourcer. itslearning sends files from another of its sites, which pages may not read, so the background fetches them; `zip.js` packs folders into a zip.
 - `schedule.js`: today's TimeEdit timetable in place of a room's "Seneste ændringer", if you choose so (popup or the block itself).
-- `tools/e2e-core.js`, `tools/e2e-downloads.js`, `tools/zip-test.js`: checks to run before a release (see each file).
+- `tools/e2e-core.js`, `tools/e2e-downloads.js`, `tools/e2e-slides.js`, `tools/zip-test.js`: checks to run before a release (see each file).
 - `generated/site-dark.css`: itslearning's own stylesheets, reduced to their colours and remapped to dark.
 - `generated/icons/`: the site's dark icons, recoloured for a dark page. Pages load only the ones they show.
 - `generated/easing.css`: spring curves and course colours.

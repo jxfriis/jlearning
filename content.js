@@ -135,7 +135,288 @@
         if (on) root.dataset.jlMerge = kind;
         else delete root.dataset.jlMerge;
       }));
+      if (kind === 'ppt' && /\.pptx$/i.test(document.title)) {
+        const search = slideSearch();
+        if (search) link.before(search);
+      }
     });
+  }
+
+  // Search in a PowerPoint. Microsoft's viewer draws the slides but can't search them, so the text comes from the file
+  // itself (pptx.js), fetched once on the first search. A result moves the viewer to its slide through our script in
+  // the viewer's frame (see reader === 'ppt'), which also says which slide is showing.
+  function slideSearch() {
+    const params = new URLSearchParams(location.search);
+    const object = params.get('LearningObjectId'), instance = params.get('LearningObjectInstanceId');
+    if (!object || !instance || typeof jlPptxText !== 'function') return null;
+    const url = `https://resource.itslearning.com/Proxy/DownloadRedirect.ashx?LearningObjectId=${object}&LearningObjectInstanceId=${instance}`;
+
+    const box = make('span', 'jl-slide-search');
+    const opener = make('button', 'jl-slide-search-open', 'Søg');
+    opener.title = 'Søg i slides (Ctrl+F)';
+    opener.prepend(make('i'));
+    const panel = make('div', 'jl-slide-find');
+    panel.popover = 'auto';   // closes on Escape and on a click elsewhere on the page
+    panel.setAttribute('role', 'dialog');
+    panel.setAttribute('aria-label', 'Søg i slides');
+    const field = make('label', 'jl-slide-field');
+    const input = make('input');
+    input.type = 'search';
+    input.placeholder = 'Søg i slides og noter';
+    input.autocomplete = 'off';
+    const count = make('output', 'jl-slide-count');
+    field.append(make('i'), input, count);
+    const list = make('div', 'jl-slide-hits');
+    list.setAttribute('role', 'listbox');
+    const note = make('p', 'jl-slide-note');
+    panel.append(field, note, list);
+    opener.popoverTargetElement = panel;
+    box.append(opener, panel);
+
+    let slides = null, loading = null, viewer = null, viewerOrigin = '', position = null;
+    let hits = [], active = -1, waiting = null;
+
+    addEventListener('message', event => {
+      if (!/^https:\/\/[\w-]+\.officeapps\.live\.com$/.test(event.origin)) return;
+      if (event.data?.jlPpt) {
+        viewer = event.source;
+        viewerOrigin = event.origin;
+        position = event.data.jlPpt;
+        markCurrent();
+        if (waiting) { goTo(waiting); waiting = null; }
+      }
+      if (event.data?.jlPptFind) open();
+    });
+    addEventListener('keydown', event => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f' && root.dataset.jlMerge === 'ppt') {
+        event.preventDefault();
+        open();
+      }
+    });
+
+    function open() {
+      if (!panel.matches(':popover-open')) panel.showPopover();
+      input.focus();
+      input.select();
+    }
+    const place = () => {
+      const at = opener.getBoundingClientRect();
+      const width = Math.min(420, innerWidth - 24);
+      Object.assign(panel.style, {
+        width: `${width}px`,
+        left: `${Math.max(12, Math.min(at.left, innerWidth - width - 12))}px`,
+        top: `${at.bottom + 8}px`,
+        maxHeight: `${Math.max(200, innerHeight - at.bottom - 90)}px`,
+      });
+    };
+    // asks the viewer where it is, in case its own word came before this page listened
+    const ask = (frames = window.frames) => {
+      for (let i = 0; i < frames.length; i++) {
+        frames[i].postMessage({ jlPptWhere: true }, '*');
+        ask(frames[i].frames);
+      }
+    };
+    panel.addEventListener('toggle', event => {
+      if (event.newState !== 'open') return;
+      place();
+      input.focus();
+      if (!viewer) ask();
+      load();
+    });
+    addEventListener('resize', () => { if (panel.matches(':popover-open')) place(); });
+
+    function load() {
+      loading ||= (async () => {
+        note.textContent = 'Henter slides …';
+        const parts = await contentsOf(url, () => {}, new AbortController().signal);
+        slides = await jlPptxText(new Uint8Array(await new Blob(parts).arrayBuffer()));
+        note.textContent = '';
+        show();
+      })().catch(() => {
+        loading = null;   // a later search tries again
+        note.textContent = 'Slides kunne ikke læses. Prøv igen om lidt.';
+      });
+    }
+
+    // The viewer skips hidden slides in its count, when it does; then so do we.
+    const numbered = () => {
+      const all = slides.map((slide, i) => ({ ...slide, number: i + 1 }));
+      const shown = slides.filter(slide => !slide.hidden);
+      if (position && shown.length === position.of && slides.length !== position.of) {
+        return all.filter(slide => !slide.hidden).map((slide, i) => ({ ...slide, number: i + 1 }));
+      }
+      return all;
+    };
+
+    // the words around the first hit, with the hit marked
+    function excerpt(text, query) {
+      const flat = text.replace(/\n/g, ' · ');
+      const at = flat.toLocaleLowerCase('da').indexOf(query);
+      const span = make('span', 'jl-slide-excerpt');
+      let start = Math.max(0, at - 36);
+      if (start > 0) start = flat.indexOf(' ', start) + 1 || start;
+      let end = Math.min(flat.length, at + query.length + 70);
+      if (end < flat.length) end = flat.lastIndexOf(' ', end) > at + query.length ? flat.lastIndexOf(' ', end) : end;
+      span.append(
+        (start > 0 ? '… ' : '') + flat.slice(start, at),
+        make('mark', '', flat.slice(at, at + query.length)),
+        flat.slice(at + query.length, end) + (end < flat.length ? ' …' : ''),
+      );
+      return span;
+    }
+
+    function show() {
+      const query = input.value.trim().toLocaleLowerCase('da');
+      list.replaceChildren();
+      hits = [];
+      active = -1;
+      count.textContent = '';
+      if (!slides || !query) return;
+      for (const slide of numbered()) {
+        const inText = slide.text.toLocaleLowerCase('da').includes(query);   // the title is part of the text
+        const inNotes = !inText && slide.notes.toLocaleLowerCase('da').includes(query);
+        if (!inText && !inNotes) continue;
+        const row = make('button', 'jl-slide-hit');
+        row.setAttribute('role', 'option');
+        row.dataset.number = slide.number;
+        const head = make('span', 'jl-slide-hit-head');
+        head.append(make('b', '', `Slide ${slide.number}`), make('span', '', slide.title || slide.text.split('\n')[0] || ''));
+        if (inNotes) head.append(make('small', '', 'i noterne'));
+        row.append(head, excerpt(inNotes ? slide.notes : slide.text, query));
+        row.addEventListener('click', () => choose(hits.indexOf(row)));
+        hits.push(row);
+      }
+      list.append(...hits);
+      count.textContent = hits.length ? `${hits.length} slide${hits.length > 1 ? 's' : ''}` : 'Ingen';
+      markCurrent();
+    }
+    input.addEventListener('input', show);
+
+    function choose(index) {
+      if (!hits.length) return;
+      active = (index + hits.length) % hits.length;
+      hits.forEach((row, i) => row.setAttribute('aria-selected', i === active));
+      hits[active].scrollIntoView({ block: 'nearest' });
+      goTo(Number(hits[active].dataset.number));
+    }
+    function goTo(number) {
+      if (!viewer) {   // goes when the viewer answers
+        waiting = number;
+        note.textContent = 'Venter på visningen …';
+        ask();
+        return;
+      }
+      note.textContent = '';
+      viewer.postMessage({ jlGoToSlide: number }, viewerOrigin);
+    }
+    function markCurrent() {
+      for (const row of hits) row.toggleAttribute('data-current', Number(row.dataset.number) === position?.at);
+    }
+    // Enter goes to the next hit, Shift+Enter back; the arrows too
+    input.addEventListener('keydown', event => {
+      if (event.key === 'Enter' || event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        const back = event.key === 'ArrowUp' || (event.key === 'Enter' && event.shiftKey);
+        choose(active < 0 ? (back ? -1 : 0) : active + (back ? -1 : 1));
+      }
+    });
+
+    return box;
+  }
+
+  // In Microsoft's PowerPoint viewer: go to a slide when the page around it asks, and tell it which slide is showing.
+  // Its buttons answer the mouse, not .click(). The slide menu jumps straight to a slide; it lists ten at a time,
+  // with a row for each other ten, so it may take a step. Without it, one slide at a time.
+  if (reader === 'ppt') {
+    const menuButton = () => document.querySelector('[id^="ButtonSlideMenu"]');
+    const where = () => {
+      const found = menuButton()?.textContent.match(/(\d+)\D+(\d+)/);
+      return found ? { at: Number(found[1]), of: Number(found[2]) } : null;
+    };
+    const tell = message => {
+      for (let frame = window; frame !== top;) {
+        frame = frame.parent;
+        frame.postMessage(message, '*');   // nothing private: a slide number
+      }
+    };
+    const press = el => {
+      const box = el.getBoundingClientRect();
+      const at = { bubbles: true, cancelable: true, view: window, button: 0, clientX: box.x + box.width / 2, clientY: box.y + box.height / 2 };
+      for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
+        el.dispatchEvent(new (type.startsWith('pointer') ? PointerEvent : MouseEvent)(type, at));
+      }
+    };
+    const until = (ready, ms) => new Promise(resolve => {
+      const start = performance.now();
+      (function check() {
+        if (ready()) resolve(true);
+        else if (performance.now() - start > ms) resolve(false);
+        else setTimeout(check, 15);
+      })();
+    });
+    const label = () => menuButton()?.textContent;
+
+    let going = null;
+    async function goTo(target) {
+      const here = where();
+      if (!here || target < 1 || target > here.of || here.at === target) return;
+      const menu = () => document.getElementById('slideMenu_Element');
+      const menuOpen = () => menu() && getComputedStyle(menu()).display !== 'none';
+      const rows = () => [...(menu()?.children || [])];
+      if (!menuOpen()) { press(menuButton()); await until(menuOpen, 800); }
+      for (let step = 0; step < 6 && menuOpen(); step++) {
+        const row = rows().find(cell => cell.textContent.trim().startsWith(`${target}:`));
+        if (row) {
+          const was = label();
+          press(row);
+          if (await until(() => label() !== was, 2500) && where()?.at === target) return;
+          break;
+        }
+        const ten = rows().find(cell => {
+          const range = cell.textContent.trim().match(/^\D*(\d+)\s*[-–]\s*(\d+)$/);
+          return range && target >= Number(range[1]) && target <= Number(range[2]);
+        });
+        if (!ten) break;
+        const before = rows().map(cell => cell.textContent).join();
+        press(ten);
+        await until(() => rows().map(cell => cell.textContent).join() !== before, 800);
+      }
+      if (menuOpen()) press(menuButton());
+      const until15 = performance.now() + 15000;
+      while (performance.now() < until15) {
+        const now = where();
+        if (!now || now.at === target) return;
+        const was = label();
+        press(document.querySelector(now.at < target ? '[id^="ButtonFastFwd"]' : '[id^="ButtonFastBack"]'));
+        await until(() => label() !== was, 400);   // a press during a slide's change is lost, so it presses again
+      }
+    }
+    const report = () => { const now = where(); if (now) tell({ jlPpt: now }); };
+    addEventListener('message', event => {
+      if (!/^https:\/\/[\w-]+\.itslearning\.com$/.test(event.origin)) return;
+      if (event.data?.jlPptWhere) report();
+      if (!Number.isInteger(event.data?.jlGoToSlide)) return;
+      const target = event.data.jlGoToSlide;
+      going = (going || Promise.resolve()).then(() => goTo(target)).catch(() => {});
+    });
+    addEventListener('keydown', event => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f' && root.dataset.jlReader && menuButton()) {
+        event.preventDefault();
+        event.stopPropagation();
+        tell({ jlPptFind: true });
+      }
+    }, true);
+
+    // the viewer builds its bar some time after the page loads
+    let tries = 0;
+    const wait = setInterval(() => {
+      const button = menuButton();
+      if (!button && ++tries < 120) return;
+      clearInterval(wait);
+      if (!button) return;
+      new MutationObserver(report).observe(button, { childList: true, subtree: true, characterData: true });
+      report();
+    }, 500);
   }
 
   // A Panopto video sits in a frame from another site, which tells this page it's there. The switch goes in the title row.

@@ -93,6 +93,8 @@ process.on('unhandledRejection', error => { console.log(error); finish(1); });
     for (const type of ['mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, x: at[0], y: at[1], button: 'left', clickCount: 1 });
   };
   await send('Page.enable'); await send('Runtime.enable');
+  // headless Edge may ignore --window-size (some versions open at 500x320), which leaves rows out of reach
+  await send('Emulation.setDeviceMetricsOverride', { width: 1300, height: 900, deviceScaleFactor: 1, mobile: false });
   await send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: dir });
   await send('Page.navigate', { url: 'https://ek.itslearning.com/Resources?FolderID=1' });
   check('buttons on files and folders', await until(`document.querySelectorAll('.jl-download').length === 3`));
